@@ -32,5 +32,4 @@ git am /path/to/murmur/third_party/crazysim/crazyflie-simulation/*.patch
 ```
 
 Then build the SITL firmware as described in CrazySim's README and in this repo's docs.
-A script that does all of this (and a lockstep self-test) is `setup_crazysim.sh` in
-the companion baseline repository (srv-baseline). On Ubuntu the firmware build needs `python` (`python-is-python3`).
+A script that does all of this (and a lockstep self-test) is `baselines/srv-baseline/setup_crazysim.sh`. On Ubuntu the firmware build needs `python` (`python-is-python3`).

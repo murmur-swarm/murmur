@@ -20,10 +20,11 @@ motion of each drone (the "murmur") keeps the formation's rotation observable.
 | `third_party/crazysim/` | Patches to CrazySim, its Crazyflie firmware and simulation (lockstep, device channel, GNSS-denied sensing) |
 | `BPHero_UWB_BP400_Location/` | Firmware of the earlier STM32 + DW1000 test platform; its DW1000 driver and schedule code are used by the firmware builds |
 | `logger/`, `scripts/`, `uart_protocol/` | PC tooling of the test platform, build helpers |
+| `baselines/srv-baseline/` | SRv2 and IEEE 802.15.4z baselines: SRv2's firmware in a host UWB medium and in CrazySim, protocol-level and closed-loop comparisons (GPL-3.0) |
 | `tests/`, `simulator/tests/` | Test suites (run in CI) |
 
-The SRv2 and IEEE 802.15.4z baselines of the paper live in a separate repository,
-https://github.com/murmur-swarm/srv-baseline, because SRv2's firmware is GPL-3.0 licensed.
+The SRv2 and IEEE 802.15.4z baselines of the paper are in `baselines/srv-baseline/`
+(GPL-3.0, because they build SRv2's firmware code; see the README there).
 
 Interactive 3-D replays of fourteen representative runs (supplement, Section S8):
 https://murmur-swarm.github.io/murmur/simulations/ (files in `docs/simulations/`).
@@ -67,5 +68,5 @@ their stored results.
 
 ## License
 
-Apache License 2.0 (`LICENSE`), except third-party code under its own license
-(ST and ARM drivers, the DW1000 driver, CrazySim patches).
+Apache License 2.0 (`LICENSE`), except `baselines/srv-baseline/` (GPL-3.0, its own `LICENSE`)
+and third-party code under its own license (ST and ARM drivers, the DW1000 driver, CrazySim patches).

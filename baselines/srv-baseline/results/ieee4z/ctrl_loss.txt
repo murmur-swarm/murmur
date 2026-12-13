@@ -1,0 +1,11 @@
+controller/reference = drone 3, silent from 10.0 s; pairs among the remaining drones
+variant                                        N  pair Hz before    after   gap s
+Murmur schedule (beacon, holdover)             6           26.05    26.09    0.02
+4z one-to-many + reports                       6           21.82     0.00   10.01
+4z one-to-many + reports, hand-over 0.1 s      6           21.82    21.50    0.16
+Murmur schedule (beacon, holdover)             8           16.71    16.68    0.02
+4z one-to-many + reports                       8           14.20     0.01   10.01
+4z one-to-many + reports, hand-over 0.1 s      8           14.20    13.99    0.17
+Murmur schedule (beacon, holdover)            10           11.64    11.65    0.02
+4z one-to-many + reports                      10           10.04     0.06    9.99
+4z one-to-many + reports, hand-over 0.1 s     10           10.04     9.84    0.23

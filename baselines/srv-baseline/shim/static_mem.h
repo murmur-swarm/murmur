@@ -1,0 +1,5 @@
+#ifndef SHIM_STATIC_MEM_H
+#define SHIM_STATIC_MEM_H
+#define NO_DMA_CCM_SAFE_ZERO_INIT
+#define FORCE_CCM_ZERO_INIT
+#endif
