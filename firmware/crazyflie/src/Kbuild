@@ -1,0 +1,5 @@
+obj-y += murmur_loco.o
+obj-y += murmur_cf2.o
+obj-y += mu_snprintf.o
+obj-y += ext/
+ccflags-y += -I$(OOT)/src -I$(OOT)/src/shim -I$(OOT)/src/ext

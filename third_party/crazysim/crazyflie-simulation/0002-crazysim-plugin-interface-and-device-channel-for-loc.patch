@@ -1,0 +1,262 @@
+From 591eecbfaeb447e9938f1e7566cd4dfff1468352 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 20:16:49 +0000
+Subject: [PATCH 2/3] crazysim: plugin interface and device channel for
+ lockstep
+
+--plugin FILE.py:Class [--plugin-config CFG]: a simulator plugin (e.g. a
+radio medium) constructed as Class(sim, cfg, seed). Each lockstep tick it
+may attach device data to STEP (step_data), receives the device output
+of DONE (on_output) and runs its own events up to the next physics step
+(run_until), delivering each as an EVT to one drone's firmware
+(sim.device_event) and getting the device output back synchronously.
+Plugins read drone poses and velocities through sim.agent_pose() and
+sim.agent_velocity().
+
+Firmware replies are now read with a 64 KiB buffer (device output can
+exceed 64 bytes). Without a plugin, STEP and DONE are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ simulator_files/mujoco/crazysim.py | 129 ++++++++++++++++++++++++++---
+ 1 file changed, 119 insertions(+), 10 deletions(-)
+
+diff --git a/simulator_files/mujoco/crazysim.py b/simulator_files/mujoco/crazysim.py
+index 8a9a420..3ab9de0 100644
+--- a/simulator_files/mujoco/crazysim.py
++++ b/simulator_files/mujoco/crazysim.py
+@@ -83,6 +83,8 @@ CRTP_HDR_HEADLIGHT = (CRTP_PORT_SIM << 4) | 2         # 0x92  (SIM port, ch 2 
+ LOCKSTEP_HELLO = 0xF4
+ LOCKSTEP_STEP_HDR = bytes([0xF5]) + b'ML'
+ LOCKSTEP_DONE_HDR = bytes([0xF6]) + b'ML'
++LOCKSTEP_EVT_HDR = bytes([0xF7]) + b'ML'
++LOCKSTEP_EVT_DONE_HDR = bytes([0xF8]) + b'ML'
+ LOCKSTEP_DONE_TIMEOUT_S = 5.0
+ CRTP_HDR_LOC     = (CRTP_PORT_LOC << 4) | (1 << 2) | 1  # 0x65
+ 
+@@ -683,6 +685,7 @@ class DroneAgent:
+         self.lockstep = lockstep
+         self._outbox: list[bytes] = []
+         self._done_q: queue.Queue = queue.Queue()
++        self._evt_done_q: queue.Queue = queue.Queue()
+         self._cflib_recorder = cflib_recorder
+         self.model = model
+         self.data = data
+@@ -826,7 +829,8 @@ class DroneAgent:
+     def _recv_thread(self):
+         while self._running:
+             try:
+-                data, _ = self._sock.recvfrom(64)
++                # 64 bytes suffice for CRTP; lockstep replies carry device output.
++                data, _ = self._sock.recvfrom(65536)
+             except socket.timeout:
+                 continue
+             except OSError:
+@@ -834,9 +838,12 @@ class DroneAgent:
+             if len(data) < 1:
+                 continue
+             hdr = data[0]
+-            if self.lockstep and len(data) == 15 and data[:3] == LOCKSTEP_DONE_HDR:
++            if self.lockstep and len(data) >= 15 and data[:3] == LOCKSTEP_DONE_HDR:
+                 self._done_q.put(data)
+                 continue
++            if self.lockstep and len(data) >= 9 and data[:3] == LOCKSTEP_EVT_DONE_HDR:
++                self._evt_done_q.put(data)
++                continue
+             if hdr == CRTP_HDR_SIM and len(data) >= 9 and self.lockstep:
+                 continue  # in lockstep the motors arrive with DONE
+             if hdr == CRTP_HDR_SIM and len(data) >= 9:
+@@ -1103,17 +1110,48 @@ class DroneAgent:
+         """Queue a raw CRTP packet for the firmware (replayed commands)."""
+         self._fw_send(pkt)
+ 
+-    def send_step(self, step: int) -> None:
+-        """Lockstep: send this step's packets as one STEP datagram (= one tick)."""
++    def send_step(self, step: int, device_data: bytes | None = None) -> None:
++        """Lockstep: send this step's packets as one STEP datagram (= one tick).
++
++        ``device_data`` (plugins only) is appended as the optional tail that
++        the firmware hands to its SITL device before the tick.
++        """
+         pkts, self._outbox = self._outbox[:255], self._outbox[255:]
+         body = bytearray(LOCKSTEP_STEP_HDR)
+         body += struct.pack('<IB', step & 0xFFFFFFFF, len(pkts))
+         for pkt in pkts:
+             body += bytes([len(pkt)]) + pkt
++        if device_data is not None:
++            body += struct.pack('<H', len(device_data)) + device_data
+         self._sock.sendto(bytes(body), self._firmware_addr)
+ 
+-    def wait_done(self, step: int) -> None:
+-        """Lockstep: wait for the firmware's DONE and apply its motor PWM."""
++    def device_event(self, evt_id: int, payload: bytes) -> bytes:
++        """Lockstep: deliver one device event (interrupt, no tick) and wait for
++        the firmware to become idle again.  Returns the device output."""
++        body = LOCKSTEP_EVT_HDR + struct.pack('<IH', evt_id & 0xFFFFFFFF, len(payload)) + payload
++        self._sock.sendto(body, self._firmware_addr)
++        deadline = time.monotonic() + LOCKSTEP_DONE_TIMEOUT_S
++        while True:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                raise RuntimeError(f'agent {self.agent_id}: no EVT_DONE for event {evt_id}')
++            try:
++                data = self._evt_done_q.get(timeout=remaining)
++            except queue.Empty:
++                continue
++            done_id, olen = struct.unpack_from('<IH', data, 3)
++            if done_id != (evt_id & 0xFFFFFFFF):
++                raise RuntimeError(f'agent {self.agent_id}: EVT_DONE {done_id}, expected {evt_id}')
++            return bytes(data[9:9 + olen])
++
++    def linear_velocity(self) -> np.ndarray:
++        """World-frame linear velocity of the drone body [m/s]."""
++        return self.data.qvel[self._qvel_adr:self._qvel_adr + 3].copy()
++
++    def wait_done(self, step: int) -> bytes:
++        """Lockstep: wait for the firmware's DONE and apply its motor PWM.
++
++        Returns the device output carried by DONE (empty without a device)."""
+         deadline = time.monotonic() + LOCKSTEP_DONE_TIMEOUT_S
+         while True:
+             remaining = deadline - time.monotonic()
+@@ -1131,7 +1169,10 @@ class DroneAgent:
+                                    f'expected {step}')
+             with self._motor_lock:
+                 self._rpm_ref[:] = [self._pwm_to_rpm(p) for p in (m0, m1, m2, m3)]
+-            return
++            if len(data) >= 17:
++                (olen,) = struct.unpack_from('<H', data, 15)
++                return bytes(data[17:17 + olen])
++            return b''
+ 
+     def send_sensor_data(self):
+         if not self._firmware_addr:
+@@ -1264,7 +1305,10 @@ class CrazySimMuJoCo:
+                  traj_out: str | None = None,
+                  traj_rate: float = 100.0,
+                  record_cflib: str | None = None,
+-                 replay: str | None = None):
++                 replay: str | None = None,
++                 plugin: str | None = None,
++                 plugin_config: str | None = None,
++                 seed: int | None = None):
+         self.host = host
+         self.lockstep = lockstep
+         self.fast = fast
+@@ -1290,6 +1334,13 @@ class CrazySimMuJoCo:
+             raise ValueError('--replay and --fast require --lockstep')
+         if lockstep:
+             print(f'[crazysim] lockstep   : on ({"as fast as possible" if fast else "real time"})')
++        self._plugin_spec = plugin
++        self._plugin_config = plugin_config
++        self._seed = seed
++        self.plugin = None
++        self._evt_id = 0
++        if plugin and not lockstep:
++            raise ValueError('--plugin requires --lockstep')
+         self.visualize = visualize
+         self.dt = timestep
+         self.num_agents = len(spawn_positions)
+@@ -1364,6 +1415,45 @@ class CrazySimMuJoCo:
+             self.agents.append(agent)
+ 
+         self._running = False
++        if self._plugin_spec:
++            self.plugin = self._load_plugin(self._plugin_spec)
++
++    # ---- plugin interface (Murmur) -------------------------------------------
++    # A plugin is a Python class loaded with --plugin FILE.py:Class.  It is
++    # constructed as Class(sim, config_path, seed) and may implement:
++    #   step_data(agent_id, t) -> bytes | None   device data for STEP at t
++    #   on_output(agent_id, t, data)             device output of DONE/EVT_DONE
++    #   run_until(t_end)                         process its events with t < t_end,
++    #                                            using sim.device_event(...)
++    #   close()
++    # The plugin reads drone states through sim.agent_pose(i) and
++    # sim.agent_velocity(i) (valid during the current step).
++    def _load_plugin(self, spec: str):
++        import importlib.util
++        path, _, cls_name = spec.rpartition(':')
++        if not path or not cls_name:
++            raise ValueError('--plugin must be FILE.py:ClassName')
++        mod_spec = importlib.util.spec_from_file_location(
++            f'crazysim_plugin_{abs(hash(path))}', path)
++        module = importlib.util.module_from_spec(mod_spec)
++        import sys
++        sys.modules[mod_spec.name] = module     # dataclasses look the module up
++        mod_spec.loader.exec_module(module)
++        plugin = getattr(module, cls_name)(self, self._plugin_config, self._seed)
++        print(f'[crazysim] plugin     : {cls_name} from {path}')
++        return plugin
++
++    def agent_pose(self, agent_id: int):
++        """Position [m] and quaternion (x, y, z, w) of a drone."""
++        return self.agents[agent_id].read_pose()
++
++    def agent_velocity(self, agent_id: int) -> np.ndarray:
++        return self.agents[agent_id].linear_velocity()
++
++    def device_event(self, agent_id: int, payload: bytes) -> bytes:
++        """Deliver one device event to a drone's firmware now (lockstep only)."""
++        self._evt_id += 1
++        return self.agents[agent_id].device_event(self._evt_id, payload)
+ 
+     def _record_cflib(self, t: float, agent_id: int, pkt: bytes) -> None:
+         import json
+@@ -1378,10 +1468,19 @@ class CrazySimMuJoCo:
+             self.agents[agent_id].inject(pkt)
+             self._replay_idx += 1
+         self._step += 1
++        t = self.data.time
++        plugin = self.plugin
+         for agent in self.agents:
+-            agent.send_step(self._step)
++            data = None
++            if plugin is not None and hasattr(plugin, 'step_data'):
++                data = plugin.step_data(agent.agent_id, t)
++            agent.send_step(self._step, data)
+         for agent in self.agents:
+-            agent.wait_done(self._step)
++            out = agent.wait_done(self._step)
++            if plugin is not None and out and hasattr(plugin, 'on_output'):
++                plugin.on_output(agent.agent_id, t, out)
++        if plugin is not None and hasattr(plugin, 'run_until'):
++            plugin.run_until(t + self.dt)
+ 
+     def _log_traj(self) -> None:
+         if self._traj_file is None or self._step % self._traj_every:
+@@ -1526,6 +1625,8 @@ class CrazySimMuJoCo:
+         for fh in (self._traj_file, self._record_file):
+             if fh is not None:
+                 fh.close()
++        if self.plugin is not None and hasattr(self.plugin, 'close'):
++            self.plugin.close()
+         print('[crazysim] Done.')
+ 
+ 
+@@ -1639,6 +1740,11 @@ def main():
+                    help='Record cflib->firmware packets with sim time (JSON lines)')
+     p.add_argument('--replay', default=None,
+                    help='Replay recorded packets at their sim times (needs --lockstep)')
++    p.add_argument('--plugin', default=None,
++                   help='Simulator plugin FILE.py:ClassName (needs --lockstep), '
++                        'e.g. a radio medium for a SITL device')
++    p.add_argument('--plugin-config', default=None,
++                   help='Configuration file passed to the plugin')
+     args = p.parse_args()
+ 
+     if args.seed is not None:
+@@ -1719,6 +1825,9 @@ def main():
+         traj_rate=args.traj_rate,
+         record_cflib=args.record_cflib,
+         replay=args.replay,
++        plugin=args.plugin,
++        plugin_config=args.plugin_config,
++        seed=args.seed,
+     ).run()
+ 
+ 
+-- 
+2.34.1
+

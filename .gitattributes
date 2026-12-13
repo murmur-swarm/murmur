@@ -1,0 +1,8 @@
+# Use CRLF line endings for text files
+* text eol=crlf
+
+*.a binary
+*.lib binary
+
+# Shell scripts must keep LF: bash fails on CRLF (\r).
+*.sh text eol=lf

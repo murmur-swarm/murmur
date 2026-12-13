@@ -1,0 +1,9 @@
+CONFIG_APP_ENABLE=y
+CONFIG_APP_PRIORITY=1
+CONFIG_APP_STACKSIZE=350
+# Murmur drives the DW1000 itself (src/murmur_loco.c)
+# CONFIG_DECK_LOCO is not set
+CONFIG_ESTIMATOR_KALMAN_ENABLE=y
+# Lighthouse deck as ground truth only (not fused)
+CONFIG_DECK_LIGHTHOUSE=y
+CONFIG_DECK_LIGHTHOUSE_AS_GROUNDTRUTH=y

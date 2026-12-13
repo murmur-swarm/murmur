@@ -1,0 +1,380 @@
+From 7afd6d2fc1f763c75ebb668dfe6709ac6418bba7 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 06:07:28 +0000
+Subject: [PATCH 1/3] crazysim: lockstep mode, seed, fast mode, trajectory log,
+ record/replay
+
+--lockstep: the simulator drives the firmware clock. Each physics step,
+all firmware-bound packets go out as one STEP datagram and the simulator
+waits for every drone's DONE (step number + motor PWM) before stepping
+the physics. Needs firmware started with CRAZYSIM_LOCKSTEP=1 (see
+sitl_make/LOCKSTEP.md in the firmware repository).
+
+Also: --fast (no real-time pacing, lockstep only), --seed, --duration,
+--traj-out/--traj-rate (ground-truth CSV), --record-cflib and --replay
+(cflib packets with simulation time). Default behaviour is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ simulator_files/mujoco/crazysim.py | 198 +++++++++++++++++++++++++++--
+ 1 file changed, 184 insertions(+), 14 deletions(-)
+
+diff --git a/simulator_files/mujoco/crazysim.py b/simulator_files/mujoco/crazysim.py
+index d4a7eb9..8a9a420 100644
+--- a/simulator_files/mujoco/crazysim.py
++++ b/simulator_files/mujoco/crazysim.py
+@@ -78,6 +78,12 @@ CRTP_PORT_LOC    = 0x06
+ CRTP_HDR_SIM     = (CRTP_PORT_SIM << 4) | 0           # 0x90  (SIM port, ch 0 — motors)
+ CRTP_HDR_LED     = (CRTP_PORT_SIM << 4) | 1           # 0x91  (SIM port, ch 1 — LED RGB)
+ CRTP_HDR_HEADLIGHT = (CRTP_PORT_SIM << 4) | 2         # 0x92  (SIM port, ch 2 — headlight)
++
++# Murmur lockstep protocol (see firmware src/hal/src/socketlink.c)
++LOCKSTEP_HELLO = 0xF4
++LOCKSTEP_STEP_HDR = bytes([0xF5]) + b'ML'
++LOCKSTEP_DONE_HDR = bytes([0xF6]) + b'ML'
++LOCKSTEP_DONE_TIMEOUT_S = 5.0
+ CRTP_HDR_LOC     = (CRTP_PORT_LOC << 4) | (1 << 2) | 1  # 0x65
+ 
+ SENSOR_GYRO_ACC  = 0
+@@ -668,8 +674,16 @@ class DroneAgent:
+                  wind_model: WindModel | None = None,
+                  ground_effect: bool = False,
+                  camera_renderer: CameraRenderer | None = None,
+-                 flowdeck: bool = False):
++                 flowdeck: bool = False,
++                 lockstep: bool = False,
++                 cflib_recorder=None):
+         self.agent_id = agent_id
++        # Murmur lockstep: firmware-bound packets are collected per step and
++        # sent as one STEP datagram; the firmware answers DONE + motor PWM.
++        self.lockstep = lockstep
++        self._outbox: list[bytes] = []
++        self._done_q: queue.Queue = queue.Queue()
++        self._cflib_recorder = cflib_recorder
+         self.model = model
+         self.data = data
+         self.dt = dt
+@@ -786,11 +800,17 @@ class DroneAgent:
+                 data, addr = self._sock.recvfrom(64)
+             except socket.timeout:
+                 continue
+-            if len(data) >= 1 and data[0] == 0xF3:
++            hello = LOCKSTEP_HELLO if self.lockstep else 0xF3
++            if len(data) == 1 and data[0] == hello:
+                 self._firmware_addr = addr
+-                self._sock.sendto(bytes([0xF3]), addr)
+-                print(f'[crazysim] Agent {self.agent_id}: firmware connected from {addr}')
++                self._sock.sendto(bytes([hello]), addr)
++                mode = 'lockstep' if self.lockstep else 'free-running'
++                print(f'[crazysim] Agent {self.agent_id}: firmware connected from {addr} ({mode})')
+                 return
++            if len(data) == 1 and data[0] in (0xF3, LOCKSTEP_HELLO):
++                print(f'[crazysim] Agent {self.agent_id}: ERROR firmware/simulator mode mismatch: '
++                      f'firmware sent 0x{data[0]:02X}. Set CRAZYSIM_LOCKSTEP=1 for the firmware '
++                      f'if and only if crazysim.py runs with --lockstep.')
+ 
+     def start_threads(self):
+         self._running = True
+@@ -814,6 +834,11 @@ class DroneAgent:
+             if len(data) < 1:
+                 continue
+             hdr = data[0]
++            if self.lockstep and len(data) == 15 and data[:3] == LOCKSTEP_DONE_HDR:
++                self._done_q.put(data)
++                continue
++            if hdr == CRTP_HDR_SIM and len(data) >= 9 and self.lockstep:
++                continue  # in lockstep the motors arrive with DONE
+             if hdr == CRTP_HDR_SIM and len(data) >= 9:
+                 # Motor PWM packet (SIM port, channel 0)
+                 m0, m1, m2, m3 = struct.unpack_from('<HHHH', data, 1)
+@@ -1067,6 +1092,47 @@ class DroneAgent:
+ 
+         return dpixelx, dpixely, dt
+ 
++    def _fw_send(self, pkt: bytes) -> None:
++        """Send one CRTP packet to the firmware (queued for STEP in lockstep)."""
++        if self.lockstep:
++            self._outbox.append(bytes(pkt))
++        else:
++            self._sock.sendto(pkt, self._firmware_addr)
++
++    def inject(self, pkt: bytes) -> None:
++        """Queue a raw CRTP packet for the firmware (replayed commands)."""
++        self._fw_send(pkt)
++
++    def send_step(self, step: int) -> None:
++        """Lockstep: send this step's packets as one STEP datagram (= one tick)."""
++        pkts, self._outbox = self._outbox[:255], self._outbox[255:]
++        body = bytearray(LOCKSTEP_STEP_HDR)
++        body += struct.pack('<IB', step & 0xFFFFFFFF, len(pkts))
++        for pkt in pkts:
++            body += bytes([len(pkt)]) + pkt
++        self._sock.sendto(bytes(body), self._firmware_addr)
++
++    def wait_done(self, step: int) -> None:
++        """Lockstep: wait for the firmware's DONE and apply its motor PWM."""
++        deadline = time.monotonic() + LOCKSTEP_DONE_TIMEOUT_S
++        while True:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                raise RuntimeError(
++                    f'agent {self.agent_id}: no DONE for step {step} within '
++                    f'{LOCKSTEP_DONE_TIMEOUT_S:.0f} s (firmware stuck or crashed?)')
++            try:
++                data = self._done_q.get(timeout=remaining)
++            except queue.Empty:
++                continue
++            done_step, m0, m1, m2, m3 = struct.unpack_from('<IHHHH', data, 3)
++            if done_step != (step & 0xFFFFFFFF):
++                raise RuntimeError(f'agent {self.agent_id}: DONE for step {done_step}, '
++                                   f'expected {step}')
++            with self._motor_lock:
++                self._rpm_ref[:] = [self._pwm_to_rpm(p) for p in (m0, m1, m2, m3)]
++            return
++
+     def send_sensor_data(self):
+         if not self._firmware_addr:
+             return
+@@ -1077,11 +1143,11 @@ class DroneAgent:
+         if self._noise_model is not None:
+             acc, gyro = self._noise_model.apply_imu_noise(acc, gyro)
+ 
+-        self._sock.sendto(make_imu_packet(acc, gyro), self._firmware_addr)
++        self._fw_send(make_imu_packet(acc, gyro))
+ 
+         # Send pose only when NOT using flowdeck
+         if not self._flowdeck:
+-            self._sock.sendto(make_pose_packet(pos, quat), self._firmware_addr)
++            self._fw_send(make_pose_packet(pos, quat))
+ 
+         baro_period = 1.0 / BARO_RATE_HZ
+         self._baro_acc += self.dt
+@@ -1090,7 +1156,7 @@ class DroneAgent:
+             alt = pos[2]
+             if self._noise_model is not None:
+                 alt = self._noise_model.apply_baro_noise(alt)
+-            self._sock.sendto(make_baro_packet(alt), self._firmware_addr)
++            self._fw_send(make_baro_packet(alt))
+ 
+         # Multi-ranger at RANGE_RATE_HZ
+         range_period = 1.0 / RANGE_RATE_HZ
+@@ -1098,8 +1164,7 @@ class DroneAgent:
+         if self._range_acc >= range_period:
+             self._range_acc -= range_period
+             front, back, left, right, up = self.read_ranges()
+-            self._sock.sendto(make_range_packet(front, back, left, right, up),
+-                              self._firmware_addr)
++            self._fw_send(make_range_packet(front, back, left, right, up))
+ 
+         # Flowdeck: TOF + optical flow
+         if self._flowdeck:
+@@ -1108,15 +1173,14 @@ class DroneAgent:
+             if self._tof_acc >= tof_period:
+                 self._tof_acc -= tof_period
+                 dist = self.read_tof_down()
+-                self._sock.sendto(make_tof_packet(dist), self._firmware_addr)
++                self._fw_send(make_tof_packet(dist))
+ 
+             flow_period = 1.0 / FLOW_RATE_HZ
+             self._flow_acc += self.dt
+             if self._flow_acc >= flow_period:
+                 self._flow_acc -= flow_period
+                 dpx, dpy, fdt = self.compute_flow()
+-                self._sock.sendto(make_flow_packet(dpx, dpy, fdt),
+-                                  self._firmware_addr)
++                self._fw_send(make_flow_packet(dpx, dpy, fdt))
+ 
+         # Camera rendering (must be called from main/physics thread)
+         if self._camera is not None:
+@@ -1126,7 +1190,9 @@ class DroneAgent:
+         while not self._cflib_to_firmware_q.empty():
+             try:
+                 pkt = self._cflib_to_firmware_q.get_nowait()
+-                self._sock.sendto(pkt, self._firmware_addr)
++                if self._cflib_recorder is not None:
++                    self._cflib_recorder(self.data.time, self.agent_id, pkt)
++                self._fw_send(pkt)
+             except queue.Empty:
+                 break
+ 
+@@ -1191,8 +1257,39 @@ class CrazySimMuJoCo:
+                  camera_enabled: bool = False,
+                  cam_width: int = 324, cam_height: int = 244,
+                  cam_fps: float = 20.0,
+-                 cam_port: int | None = None):
++                 cam_port: int | None = None,
++                 lockstep: bool = False,
++                 fast: bool = False,
++                 duration: float | None = None,
++                 traj_out: str | None = None,
++                 traj_rate: float = 100.0,
++                 record_cflib: str | None = None,
++                 replay: str | None = None):
+         self.host = host
++        self.lockstep = lockstep
++        self.fast = fast
++        self.duration = duration
++        self._step = 0
++        self._traj_file = open(traj_out, 'w') if traj_out else None
++        if self._traj_file is not None:
++            self._traj_file.write('t,agent,x,y,z,qw,qx,qy,qz\n')
++        self._traj_every = max(1, int(round(1.0 / (traj_rate * timestep))))
++        self._record_file = open(record_cflib, 'w') if record_cflib else None
++        self._replay = []
++        if replay:
++            import json
++            with open(replay) as fh:
++                for line in fh:
++                    if line.strip():
++                        e = json.loads(line)
++                        self._replay.append((float(e['t']), int(e['agent']), bytes.fromhex(e['pkt'])))
++            self._replay.sort(key=lambda e: e[0])
++            print(f'[crazysim] replay      : {len(self._replay)} packets from {replay}')
++        self._replay_idx = 0
++        if (self._replay or self.fast) and not lockstep:
++            raise ValueError('--replay and --fast require --lockstep')
++        if lockstep:
++            print(f'[crazysim] lockstep   : on ({"as fast as possible" if fast else "real time"})')
+         self.visualize = visualize
+         self.dt = timestep
+         self.num_agents = len(spawn_positions)
+@@ -1261,11 +1358,40 @@ class CrazySimMuJoCo:
+                 ground_effect=ground_effect,
+                 camera_renderer=agent_camera,
+                 flowdeck=flowdeck,
++                lockstep=lockstep,
++                cflib_recorder=self._record_cflib if self._record_file else None,
+             )
+             self.agents.append(agent)
+ 
+         self._running = False
+ 
++    def _record_cflib(self, t: float, agent_id: int, pkt: bytes) -> None:
++        import json
++        self._record_file.write(json.dumps({'t': round(t, 6), 'agent': agent_id,
++                                            'pkt': pkt.hex()}) + '\n')
++
++    def _lockstep_tick(self) -> None:
++        """Inject due replay packets, send STEP to all firmware, wait for all DONE."""
++        while (self._replay_idx < len(self._replay)
++               and self._replay[self._replay_idx][0] <= self.data.time + 1e-9):
++            _, agent_id, pkt = self._replay[self._replay_idx]
++            self.agents[agent_id].inject(pkt)
++            self._replay_idx += 1
++        self._step += 1
++        for agent in self.agents:
++            agent.send_step(self._step)
++        for agent in self.agents:
++            agent.wait_done(self._step)
++
++    def _log_traj(self) -> None:
++        if self._traj_file is None or self._step % self._traj_every:
++            return
++        t = self.data.time
++        for agent in self.agents:
++            pos, quat = agent.read_pose()
++            self._traj_file.write(f'{t:.4f},{agent.agent_id},' + ','.join(
++                f'{v:.9g}' for v in (*pos, quat[3], quat[0], quat[1], quat[2])) + '\n')
++
+     def _apply_downwash(self):
+         """Apply downwash force perturbations between drones."""
+         for i, agent_below in enumerate(self.agents):
+@@ -1308,6 +1434,10 @@ class CrazySimMuJoCo:
+ 
+         def _step_and_send():
+             """One physics step + CRTP packet dispatch for all agents."""
++            if self.lockstep:
++                self._lockstep_tick()
++            elif self._traj_file is not None:
++                self._step += 1
+             for agent in self.agents:
+                 agent.update_motors()
+                 agent.apply_aero_effects()
+@@ -1317,6 +1447,9 @@ class CrazySimMuJoCo:
+             mujoco.mj_step(self.model, self.data)
+             for agent in self.agents:
+                 agent.send_sensor_data()
++            self._log_traj()
++            if self.duration is not None and self.data.time >= self.duration - 1e-9:
++                self._running = False
+ 
+         # Real-time factor tracking
+         _rtf_interval = 1.0  # seconds between RTF updates
+@@ -1370,20 +1503,29 @@ class CrazySimMuJoCo:
+             self._running = False
+         else:
+             try:
++                _wall0 = time.perf_counter()
+                 while self._running:
+                     t0 = time.perf_counter()
+                     _step_and_send()
+                     _update_rtf()
++                    if self.fast:
++                        continue
+                     elapsed = time.perf_counter() - t0
+                     sleep_t = self.dt - elapsed
+                     if sleep_t > 0:
+                         time.sleep(sleep_t)
++                _wall = time.perf_counter() - _wall0
++                print(f'[crazysim] finished: sim {self.data.time:.3f} s in {_wall:.2f} s wall '
++                      f'(RTF {self.data.time / max(_wall, 1e-9):.2f}x, {self._step} steps)')
+             except KeyboardInterrupt:
+                 pass
+ 
+         self._running = False
+         for agent in self.agents:
+             agent.stop()
++        for fh in (self._traj_file, self._record_file):
++            if fh is not None:
++                fh.close()
+         print('[crazysim] Done.')
+ 
+ 
+@@ -1480,8 +1622,29 @@ def main():
+                    help='Base TCP port for internal frame server '
+                         '(default: 5100, agent N uses port+N). '
+                         'Use crazysim_cpx.py to bridge to CPX clients.')
++    # --- Murmur additions ---
++    p.add_argument('--lockstep', action='store_true',
++                   help='Simulator drives the firmware clock (firmware needs CRAZYSIM_LOCKSTEP=1)')
++    p.add_argument('--fast', action='store_true',
++                   help='With --lockstep: run as fast as possible instead of real time')
++    p.add_argument('--seed', type=int, default=None,
++                   help='Seed for all simulator randomness (sensor noise, wind)')
++    p.add_argument('--duration', type=float, default=None,
++                   help='Stop after this much simulated time [s]')
++    p.add_argument('--traj-out', default=None,
++                   help='Write ground-truth poses to this CSV file')
++    p.add_argument('--traj-rate', type=float, default=100.0,
++                   help='Ground-truth logging rate [Hz] (default 100)')
++    p.add_argument('--record-cflib', default=None,
++                   help='Record cflib->firmware packets with sim time (JSON lines)')
++    p.add_argument('--replay', default=None,
++                   help='Replay recorded packets at their sim times (needs --lockstep)')
+     args = p.parse_args()
+ 
++    if args.seed is not None:
++        np.random.seed(args.seed)
++        print(f'[crazysim] seed       : {args.seed}')
++
+     # Override scene XML if provided
+     global _SCENE_XML
+     if args.scene is not None:
+@@ -1549,6 +1712,13 @@ def main():
+         cam_height=args.cam_height,
+         cam_fps=args.cam_fps,
+         cam_port=args.cam_port,
++        lockstep=args.lockstep,
++        fast=args.fast,
++        duration=args.duration,
++        traj_out=args.traj_out,
++        traj_rate=args.traj_rate,
++        record_cflib=args.record_cflib,
++        replay=args.replay,
+     ).run()
+ 
+ 
+-- 
+2.34.1
+

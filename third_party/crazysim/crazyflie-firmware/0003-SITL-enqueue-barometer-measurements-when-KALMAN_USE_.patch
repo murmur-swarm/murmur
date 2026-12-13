@@ -1,0 +1,43 @@
+From d034c57915e40b7d102cbdcc272af9720f1eae17 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 06:37:33 +0000
+Subject: [PATCH 3/4] SITL: enqueue barometer measurements when
+ KALMAN_USE_BARO_UPDATE is defined (Murmur Phase D); crazysim
+ --no-pose/--baro-offset
+
+---
+ src/hal/src/sensors_sitl.c | 7 +++++++
+ tools/crazyflie-simulation | 2 +-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/hal/src/sensors_sitl.c b/src/hal/src/sensors_sitl.c
+index 68bb3a9..af5670f 100644
+--- a/src/hal/src/sensors_sitl.c
++++ b/src/hal/src/sensors_sitl.c
+@@ -219,9 +219,16 @@ static void sensorsTask(void *param)
+         break;
+       case SENSOR_BARO_SIM:
+         processBarometerMeasurements(&(p.data[1]));
++#ifdef KALMAN_USE_BARO_UPDATE
++        /* Murmur Phase D (GNSS-denied): the Kalman filter fuses the barometer. */
++        measurement.type = MeasurementTypeBarometer;
++        measurement.data.barometer.baro = sensors.baro;
++        estimatorEnqueue(&measurement);
++#else
+         // measurement.type = MeasurementTypeBarometer;
+         // measurement.data.barometer.baro = sensors.baro;
+         // estimatorEnqueue(&measurement);
++#endif
+         xQueueOverwrite(barometerDataQueue, &sensors.baro);
+         break;
+       case SENSOR_RANGE_SIM:
+diff --git a/tools/crazyflie-simulation b/tools/crazyflie-simulation
+index 591eecb..769ca85 160000
+--- a/tools/crazyflie-simulation
++++ b/tools/crazyflie-simulation
+@@ -1 +1 @@
+-Subproject commit 591eecbfaeb447e9938f1e7566cd4dfff1468352
++Subproject commit 769ca85f38c077a162e942005d07db7e7594511b
+-- 
+2.34.1
+

@@ -1,0 +1,107 @@
+/* Theme tokens. Two themes selected via [data-theme] on <html>:
+ *   light  -> clean technical / SaaS look (neutral surfaces, blue accent)
+ *   dark   -> "mission control" (deep slate surfaces, cyan accent)
+ * All component styles reference these semantic variables only, so switching
+ * the theme attribute recolors the whole UI (including the SVG plot) live.
+ */
+
+:root,
+:root[data-theme="light"] {
+    color-scheme: light;
+
+    --bg: #eef1f6;
+    --bg-glow: rgba(37, 99, 235, 0.10);
+    --panel: #ffffff;
+    --panel-inset: #f3f6fb;
+    --field-bg: #ffffff;
+
+    --ink: #1b2430;
+    --muted: #5b6675;
+
+    --accent: #2563eb;
+    --accent-strong: #1d4ed8;
+    --accent-contrast: #ffffff;
+    --accent-soft-border: rgba(37, 99, 235, 0.18);
+    --focus-ring: rgba(37, 99, 235, 0.25);
+
+    --secondary-bg: #e7ecf3;
+    --danger-bg: #fbe3e3;
+    --danger-ink: #b3261e;
+
+    --line: #d8dee8;
+    --line-soft: rgba(27, 36, 48, 0.10);
+    --shadow: 0 18px 40px rgba(20, 35, 70, 0.10);
+
+    --ok: #15803d;
+    --success-bg: #d1fae5;
+    --success-border: #22c55e;
+    --success-ink: #14532d;
+    --loss-marker-down: #22c55e;
+    --error: #b91c1c;
+    --error-border: rgba(185, 28, 28, 0.25);
+    --alert-bg: #ffffff;
+    --alert-border: #fecaca;
+    --alert-ink: #7f1d1d;
+    --alert-accent: #dc2626;
+
+    /* Plot */
+    --plot-bg: #ffffff;
+    --plot-border: rgba(27, 36, 48, 0.12);
+    --axis: rgba(27, 36, 48, 0.55);
+    --axis-grid: rgba(27, 36, 48, 0.10);
+    --point: var(--accent);
+    --point-label: var(--ink);
+    --role-algorithm: #2563eb;
+    --role-manual: #d97706;
+    --role-frozen: #64748b;
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --bg: #0b1220;
+    --bg-glow: rgba(34, 211, 238, 0.10);
+    --panel: #121a2b;
+    --panel-inset: #1a2438;
+    --field-bg: #0e1726;
+
+    --ink: #e6edf7;
+    --muted: #93a1b5;
+
+    --accent: #22d3ee;
+    --accent-strong: #0891b2;
+    --accent-contrast: #04141a;
+    --accent-soft-border: rgba(34, 211, 238, 0.22);
+    --focus-ring: rgba(34, 211, 238, 0.35);
+
+    --secondary-bg: #1f2b41;
+    --danger-bg: #3a1d22;
+    --danger-ink: #fca5a5;
+
+    --line: #243049;
+    --line-soft: rgba(230, 237, 247, 0.10);
+    --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+
+    --ok: #34d399;
+    --success-bg: #064e3b;
+    --success-border: #34d399;
+    --success-ink: #d1fae5;
+    --loss-marker-down: #4ade80;
+    --error: #f87171;
+    --error-border: rgba(248, 113, 113, 0.30);
+    --alert-bg: #21171a;
+    --alert-border: rgba(248, 113, 113, 0.48);
+    --alert-ink: #fecaca;
+    --alert-accent: #ef4444;
+
+    /* Plot */
+    --plot-bg: #0d1626;
+    --plot-border: rgba(34, 211, 238, 0.18);
+    --axis: rgba(230, 237, 247, 0.50);
+    --axis-grid: rgba(230, 237, 247, 0.10);
+    --point: var(--accent);
+    --point-label: var(--ink);
+    --role-algorithm: #22d3ee;
+    --role-manual: #fbbf24;
+    --role-frozen: #94a3b8;
+}

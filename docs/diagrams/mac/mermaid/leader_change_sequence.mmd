@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant D1 as Current Leader
+    participant D2 as Backup Leader
+    participant S as Swarm
+    participant M as MAC Schedule
+
+    D1--xS: Leader heartbeat missing
+    S->>D2: Detect leader timeout
+    D2->>S: Announce leader takeover
+    D2->>M: Rebuild or validate MAC schedule
+    M-->>S: Publish new schedule version
+    S->>D2: ACK new leader

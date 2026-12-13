@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  logger-tests:
+    name: logger tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            simulator/requirements.txt
+
+      # tests/test_simulator_backward_compatibility.py imports the simulator
+      # package, so the simulator deps are required even though only tests/ runs.
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r simulator/requirements.txt
+
+      - name: Run logger test suite
+        env:
+          MPLBACKEND: Agg
+        run: python -m pytest tests/ -q
+
+  simulator-tests:
+    name: simulator tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            simulator/requirements.txt
+            simulator/app/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt \
+                      -r simulator/requirements.txt \
+                      -r simulator/app/requirements.txt
+
+      - name: Build native simulator library
+        run: python scripts/build_relative_range_ekf.py
+
+      # PYTHONPATH=simulator: the web tests patch "app.services..." targets that
+      # only resolve with simulator/ on the path.
+      # Playwright suite (test_web_ui_playwright.py) is excluded — it needs a
+      # browser runtime and belongs in a separate job if we ever want it.
+      - name: Run simulator test suite
+        env:
+          MURMUR_REQUIRE_NATIVE_EKF: '1'
+          MPLBACKEND: Agg
+          PYTHONPATH: simulator
+        run: >
+          python -m pytest simulator/tests/ -q
+          --ignore=simulator/tests/test_web_ui_playwright.py

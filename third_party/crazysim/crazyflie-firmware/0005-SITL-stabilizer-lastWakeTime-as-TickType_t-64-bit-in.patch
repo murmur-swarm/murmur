@@ -1,0 +1,36 @@
+From dbe2246d6dbaaccd86c8621fa53b43d4da3bad54 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 22:37:18 +0200
+Subject: [PATCH] SITL: stabilizer lastWakeTime as TickType_t (64-bit in SITL)
+
+vTaskDelayUntil() reads a TickType_t (unsigned long, 64-bit in the POSIX port); a uint32_t
+leaves garbage in the upper half, the task never blocks, and lockstep never reaches idle.
+No change on the STM32 (32-bit TickType_t).
+---
+ src/modules/src/stabilizer.c | 2 +-
+ tools/crazyflie-simulation   | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/modules/src/stabilizer.c b/src/modules/src/stabilizer.c
+index cb7dce7b..70399591 100644
+--- a/src/modules/src/stabilizer.c
++++ b/src/modules/src/stabilizer.c
+@@ -277,7 +277,7 @@ static void controlMotors(const control_t* control) {
+ static void stabilizerTask(void* param)
+ {
+   stabilizerStep_t stabilizerStep;
+-  uint32_t lastWakeTime;
++  TickType_t lastWakeTime;   /* Murmur: TickType_t is 64-bit in SITL; a uint32_t here leaves garbage in the upper half */
+   vTaskSetApplicationTaskTag(0, (void*)TASK_STABILIZER_ID_NBR);
+ 
+   //Wait for the system to be fully started to start stabilization loop
+diff --git a/tools/crazyflie-simulation b/tools/crazyflie-simulation
+index 769ca85f..62167604 160000
+--- a/tools/crazyflie-simulation
++++ b/tools/crazyflie-simulation
+@@ -1 +1 @@
+-Subproject commit 769ca85f38c077a162e942005d07db7e7594511b
++Subproject commit 62167604634056b98c3ef1184520f41c1c706a50
+-- 
+2.43.0
+

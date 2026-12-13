@@ -1,0 +1,21 @@
+From cf99e9c6fe8f9c97c98d9ecb2ae313e60d86fd47 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 06:07:47 +0000
+Subject: [PATCH 1/3] Use firmware with lockstep mode (murmur/lockstep)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ crazyflie-firmware | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crazyflie-firmware b/crazyflie-firmware
+index aa6571d..c7896bb 160000
+--- a/crazyflie-firmware
++++ b/crazyflie-firmware
+@@ -1 +1 @@
+-Subproject commit aa6571dc465f06f7d1f9aaf7b0b861fbcd1b3d67
++Subproject commit c7896bbd2463d9647031df79a4c9bbec3a774bc0
+-- 
+2.34.1
+

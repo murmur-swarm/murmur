@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant N as New Drone
+    participant L as Leader
+    participant M as MAC Scheduler
+    participant S as Swarm
+
+    N->>L: JOIN_REQ
+    L->>M: Request slot allocation
+    M-->>L: Assign channel and slot
+    L-->>N: JOIN_ACCEPT + schedule
+    N->>S: Synchronize to superframe
+    N->>S: First ranging measurements
+    M-->>S: Publish updated MAC schedule

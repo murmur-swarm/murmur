@@ -1,0 +1,981 @@
+From c7896bbd2463d9647031df79a4c9bbec3a774bc0 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 06:07:31 +0000
+Subject: [PATCH 1/4] SITL: lockstep mode, simulator-driven tick
+ (CRAZYSIM_LOCKSTEP=1)
+
+With CRAZYSIM_LOCKSTEP=1 the FreeRTOS POSIX port starts no wall-clock
+timer. A lockstep thread receives one STEP datagram per physics step,
+waits until all tasks are blocked and raises exactly one tick; the tick
+hook injects the step's CRTP packets and the idle hook answers DONE with
+the motor PWM once every task has blocked again. Firmware time is then a
+function of simulation time only, and runs are repeatable.
+
+- sitl_make/port/port.c: copy of the vendor POSIX port, timer skipped in
+  lockstep (vendor submodule untouched)
+- FreeRTOSConfig.h: idle and tick hooks enabled for SITL only
+- socketlink.c: lockstep handshake (0xF4), thread and hooks
+- power_distribution_sitl.c: no separate motor packets in lockstep
+- tools/crazyflie-simulation: crazysim.py --lockstep and helpers
+- sitl_make/LOCKSTEP.md: design, wire format, usage, verification
+
+Without CRAZYSIM_LOCKSTEP the behaviour is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ sitl_make/CMakeLists.txt                  |   2 +-
+ sitl_make/LOCKSTEP.md                     |  62 +++
+ sitl_make/port/port.c                     | 558 ++++++++++++++++++++++
+ src/config/FreeRTOSConfig.h               |   9 +-
+ src/hal/interface/socketlink.h            |   3 +
+ src/hal/src/socketlink.c                  | 206 ++++++++
+ src/modules/src/power_distribution_sitl.c |   4 +-
+ tools/crazyflie-simulation                |   2 +-
+ 8 files changed, 840 insertions(+), 6 deletions(-)
+ create mode 100644 sitl_make/LOCKSTEP.md
+ create mode 100644 sitl_make/port/port.c
+
+diff --git a/sitl_make/CMakeLists.txt b/sitl_make/CMakeLists.txt
+index 834317c..3881ace 100644
+--- a/sitl_make/CMakeLists.txt
++++ b/sitl_make/CMakeLists.txt
+@@ -77,7 +77,7 @@ set(FREERTOS_SRCS
+    ${FREERTOS_SRC_DIR}/tasks.c
+    ${FREERTOS_SRC_DIR}/timers.c
+    ${FREERTOS_SRC_DIR}/croutine.c
+-   ${FREERTOS_SRC_DIR}/portable/ThirdParty/GCC/Posix/port.c
++   ${CMAKE_CURRENT_SOURCE_DIR}/port/port.c  # Murmur: copy with lockstep tick
+    ${FREERTOS_SRC_DIR}/portable/ThirdParty/GCC/Posix/utils/wait_for_event.c
+    ${FREERTOS_SRC_DIR}/portable/MemMang/heap_3.c
+ )
+diff --git a/sitl_make/LOCKSTEP.md b/sitl_make/LOCKSTEP.md
+new file mode 100644
+index 0000000..f2fe5e6
+--- /dev/null
++++ b/sitl_make/LOCKSTEP.md
+@@ -0,0 +1,62 @@
++# Lockstep mode (Murmur)
++
++In the original CrazySim, the physics loop and every firmware instance run on
++their own wall clocks: MuJoCo steps every 1 ms and sleeps to keep real time,
++and the FreeRTOS POSIX port ticks from a `setitimer` (SIGALRM) timer. Results
++then depend on PC load, and runs cannot be repeated exactly.
++
++In lockstep mode the simulator owns time:
++
++1. The firmware is started with `CRAZYSIM_LOCKSTEP=1`. Its wall-clock tick
++   timer is never started (`sitl_make/port/port.c`, a copy of the FreeRTOS
++   POSIX port with this one change), and it greets the simulator with `0xF4`
++   instead of `0xF3`.
++2. `crazysim.py --lockstep` sends one STEP datagram per physics step. It
++   carries every firmware-bound CRTP packet of that step: sensor data,
++   relayed cflib traffic, and replayed commands.
++3. A firmware thread waits until all FreeRTOS tasks are blocked, then raises
++   exactly one tick (SIGALRM, as the timer would). The tick hook injects the
++   step's packets into the CRTP RX queue at that tick.
++4. When every task has blocked again, the idle hook replies DONE with the step
++   number and the four motor PWM values.
++5. The simulator waits for DONE from every drone, then advances the physics.
++
++Hence the firmware tick count, `usecTimestamp()`, and every task's timing are
++functions of simulation time only. With the same `--seed` and the same
++command sequence, two runs give byte-identical trajectories, regardless of PC
++load.
++
++## Wire format (little endian)
++
++| Message | Bytes |
++|---|---|
++| hello | `0xF4` (both directions) |
++| STEP  | `0xF5 'M' 'L'`, `u32 step`, `u8 n`, then n × (`u8 len`, len bytes of raw CRTP) |
++| DONE  | `0xF6 'M' 'L'`, `u32 step`, `u16 m1..m4` (motor PWM) |
++
++## Usage
++
++```bash
++CRAZYSIM_LOCKSTEP=1 ./cf2 19950 &          # one per drone, ports 19950+i
++python3 crazysim.py --lockstep [--fast] [--seed S] [--duration T] \
++    [--traj-out traj.csv] [--record-cflib rec.jsonl | --replay rec.jsonl] -- 0,0
++```
++
++- `--fast`: run as fast as the PC allows (batch runs). Without it, lockstep
++  still paces to real time, so cflib scripts and the viewer work as usual.
++- `--record-cflib` / `--replay`: record the packets a cflib script sends, with
++  their simulation times, and inject them later without cflib, which makes the
++  whole run deterministic.
++
++Without `CRAZYSIM_LOCKSTEP` / `--lockstep`, the behaviour is unchanged from
++upstream CrazySim. A mode mismatch is reported by both sides at the handshake.
++
++## Verification (Oct 23, 2026, 2-core VM)
++
++- Free-running mode with the modified firmware: same hover as before (0.54 m).
++- Lockstep, real time, cflib flight: takeoff/hover/land as before.
++- Replay of a recorded flight, `--fast --seed 1`, run twice: identical
++  trajectory files (SHA-256 equal); a different seed gives a different file.
++- 4 drones with `--sensor-noise --downwash`: identical files with and without
++  two CPU-saturating background processes (6.5 s vs 11.0 s wall for 14 s
++  simulated).
+diff --git a/sitl_make/port/port.c b/sitl_make/port/port.c
+new file mode 100644
+index 0000000..6f6b640
+--- /dev/null
++++ b/sitl_make/port/port.c
+@@ -0,0 +1,558 @@
++/*
++ * FreeRTOS Kernel V10.4.1
++ * Copyright (C) 2020 Cambridge Consultants Ltd.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy of
++ * this software and associated documentation files (the "Software"), to deal in
++ * the Software without restriction, including without limitation the rights to
++ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
++ * the Software, and to permit persons to whom the Software is furnished to do so,
++ * subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in all
++ * copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
++ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
++ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++ * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++ *
++ * https://www.FreeRTOS.org
++ * https://github.com/FreeRTOS
++ *
++ * 1 tab == 4 spaces!
++ */
++
++/*-----------------------------------------------------------
++ * Implementation of functions defined in portable.h for the Posix port.
++ *
++ * Each task has a pthread which eases use of standard debuggers
++ * (allowing backtraces of tasks etc). Threads for tasks that are not
++ * running are blocked in sigwait().
++ *
++ * Task switch is done by resuming the thread for the next task by
++ * signaling the condition variable and then waiting on a condition variable
++ * with the current thread.
++ *
++ * The timer interrupt uses SIGALRM and care is taken to ensure that
++ * the signal handler runs only on the thread for the current task.
++ *
++ * Use of part of the standard C library requires care as some
++ * functions can take pthread mutexes internally which can result in
++ * deadlocks as the FreeRTOS kernel can switch tasks while they're
++ * holding a pthread mutex.
++ *
++ * stdio (printf() and friends) should be called from a single task
++ * only or serialized with a FreeRTOS primitive such as a binary
++ * semaphore or mutex.
++ *----------------------------------------------------------*/
++
++#include <errno.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/time.h>
++#include <sys/times.h>
++#include <time.h>
++
++/* Scheduler includes. */
++#include "FreeRTOS.h"
++#include "task.h"
++#include "utils/wait_for_event.h"
++/*-----------------------------------------------------------*/
++
++#define SIG_RESUME SIGUSR1
++
++typedef struct THREAD
++{
++	pthread_t pthread;
++	pdTASK_CODE pxCode;
++	void *pvParams;
++	BaseType_t xDying;
++	struct event *ev;
++} Thread_t;
++
++/*
++ * The additional per-thread data is stored at the beginning of the
++ * task's stack.
++ */
++static inline Thread_t *prvGetThreadFromTask(TaskHandle_t xTask)
++{
++StackType_t *pxTopOfStack = *(StackType_t **)xTask;
++
++	return (Thread_t *)(pxTopOfStack + 1);
++}
++
++/*-----------------------------------------------------------*/
++
++static pthread_once_t hSigSetupThread = PTHREAD_ONCE_INIT;
++static sigset_t xResumeSignals;
++static sigset_t xAllSignals;
++static sigset_t xSchedulerOriginalSignalMask;
++static pthread_t hMainThread = ( pthread_t )NULL;
++static volatile portBASE_TYPE uxCriticalNesting;
++/*-----------------------------------------------------------*/
++
++static portBASE_TYPE xSchedulerEnd = pdFALSE;
++/*-----------------------------------------------------------*/
++
++static void prvSetupSignalsAndSchedulerPolicy( void );
++static void prvSetupTimerInterrupt( void );
++static void *prvWaitForStart( void * pvParams );
++static void prvSwitchThread( Thread_t * xThreadToResume,
++                             Thread_t *xThreadToSuspend );
++static void prvSuspendSelf( Thread_t * thread);
++static void prvResumeThread( Thread_t * xThreadId );
++static void vPortSystemTickHandler( int sig );
++static void vPortStartFirstTask( void );
++/*-----------------------------------------------------------*/
++
++static void prvFatalError( const char *pcCall, int iErrno )
++{
++	fprintf( stderr, "%s: %s\n", pcCall, strerror( iErrno ) );
++	abort();
++}
++
++/*
++ * See header file for description.
++ */
++portSTACK_TYPE *pxPortInitialiseStack( portSTACK_TYPE *pxTopOfStack,
++                                       portSTACK_TYPE *pxEndOfStack,
++                                       pdTASK_CODE pxCode, void *pvParameters )
++{
++Thread_t *thread;
++pthread_attr_t xThreadAttributes;
++size_t ulStackSize;
++int iRet;
++
++	(void)pthread_once( &hSigSetupThread, prvSetupSignalsAndSchedulerPolicy );
++
++	/*
++	 * Store the additional thread data at the start of the stack.
++	 */
++	thread = (Thread_t *)(pxTopOfStack + 1) - 1;
++	pxTopOfStack = (portSTACK_TYPE *)thread - 1;
++	ulStackSize = (pxTopOfStack + 1 - pxEndOfStack) * sizeof(*pxTopOfStack);
++
++	thread->pxCode = pxCode;
++	thread->pvParams = pvParameters;
++	thread->xDying = pdFALSE;
++
++	pthread_attr_init( &xThreadAttributes );
++	pthread_attr_setstack( &xThreadAttributes, pxEndOfStack, ulStackSize );
++
++	thread->ev = event_create();
++
++	vPortEnterCritical();
++
++	iRet = pthread_create( &thread->pthread, &xThreadAttributes,
++						   prvWaitForStart, thread );
++	if ( iRet )
++	{
++		prvFatalError( "pthread_create", iRet );
++	}
++
++	vPortExitCritical();
++
++	return pxTopOfStack;
++}
++/*-----------------------------------------------------------*/
++
++void vPortStartFirstTask( void )
++{
++Thread_t *pxFirstThread = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++
++	/* Start the first task. */
++	prvResumeThread( pxFirstThread );
++}
++/*-----------------------------------------------------------*/
++
++/*
++ * See header file for description.
++ */
++portBASE_TYPE xPortStartScheduler( void )
++{
++int iSignal;
++sigset_t xSignals;
++
++	hMainThread = pthread_self();
++
++	/* Start the timer that generates the tick ISR(SIGALRM).
++	   Interrupts are disabled here already. */
++	prvSetupTimerInterrupt();
++
++	/* Start the first task. */
++	vPortStartFirstTask();
++
++	/* Wait until signaled by vPortEndScheduler(). */
++	sigemptyset( &xSignals );
++	sigaddset( &xSignals, SIG_RESUME );
++
++	while ( !xSchedulerEnd )
++	{
++		sigwait( &xSignals, &iSignal );
++	}
++
++	/* Restore original signal mask. */
++	(void)pthread_sigmask( SIG_SETMASK, &xSchedulerOriginalSignalMask,  NULL );
++
++	return 0;
++}
++/*-----------------------------------------------------------*/
++
++void vPortEndScheduler( void )
++{
++struct itimerval itimer;
++struct sigaction sigtick;
++Thread_t *xCurrentThread;
++
++	/* Stop the timer and ignore any pending SIGALRMs that would end
++	 * up running on the main thread when it is resumed. */
++	itimer.it_value.tv_sec = 0;
++	itimer.it_value.tv_usec = 0;
++
++	itimer.it_interval.tv_sec = 0;
++	itimer.it_interval.tv_usec = 0;
++	(void)setitimer( ITIMER_REAL, &itimer, NULL );
++
++	sigtick.sa_flags = 0;
++	sigtick.sa_handler = SIG_IGN;
++	sigemptyset( &sigtick.sa_mask );
++	sigaction( SIGALRM, &sigtick, NULL );
++
++	/* Signal the scheduler to exit its loop. */
++	xSchedulerEnd = pdTRUE;
++	(void)pthread_kill( hMainThread, SIG_RESUME );
++
++	xCurrentThread = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++	prvSuspendSelf(xCurrentThread);
++}
++/*-----------------------------------------------------------*/
++
++void vPortEnterCritical( void )
++{
++	if ( uxCriticalNesting == 0 )
++	{
++		vPortDisableInterrupts();
++	}
++	uxCriticalNesting++;
++}
++/*-----------------------------------------------------------*/
++
++void vPortExitCritical( void )
++{
++	uxCriticalNesting--;
++
++	/* If we have reached 0 then re-enable the interrupts. */
++	if( uxCriticalNesting == 0 )
++	{
++		vPortEnableInterrupts();
++	}
++}
++/*-----------------------------------------------------------*/
++
++void vPortYieldFromISR( void )
++{
++Thread_t *xThreadToSuspend;
++Thread_t *xThreadToResume;
++
++	xThreadToSuspend = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++
++	vTaskSwitchContext();
++
++	xThreadToResume = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++
++	prvSwitchThread( xThreadToResume, xThreadToSuspend );
++}
++/*-----------------------------------------------------------*/
++
++void vPortYield( void )
++{
++	vPortEnterCritical();
++
++	vPortYieldFromISR();
++
++	vPortExitCritical();
++}
++/*-----------------------------------------------------------*/
++
++void vPortDisableInterrupts( void )
++{
++	pthread_sigmask( SIG_BLOCK, &xAllSignals, NULL );
++}
++/*-----------------------------------------------------------*/
++
++void vPortEnableInterrupts( void )
++{
++	pthread_sigmask( SIG_UNBLOCK, &xAllSignals, NULL );
++}
++/*-----------------------------------------------------------*/
++
++portBASE_TYPE xPortSetInterruptMask( void )
++{
++	/* Interrupts are always disabled inside ISRs (signals
++	   handlers). */
++	return pdTRUE;
++}
++/*-----------------------------------------------------------*/
++
++void vPortClearInterruptMask( portBASE_TYPE xMask )
++{
++}
++/*-----------------------------------------------------------*/
++
++static uint64_t prvGetTimeNs(void)
++{
++struct timespec t;
++
++	clock_gettime(CLOCK_MONOTONIC, &t);
++
++	return t.tv_sec * 1000000000ull + t.tv_nsec;
++}
++
++static uint64_t prvStartTimeNs;
++static uint64_t prvTickCount;
++
++/*
++ * Setup the systick timer to generate the tick interrupts at the required
++ * frequency.
++ */
++void prvSetupTimerInterrupt( void )
++{
++struct itimerval itimer;
++int iRet;
++
++	/* CrazySim lockstep (Murmur): the tick comes from the simulator, one
++	 * SIGALRM per physics step (see socketlink.c), never from a wall-clock
++	 * timer.  Must be decided before the first tick, so that the tick count
++	 * is fully determined by the simulation. */
++	{
++		const char *pcLockstep = getenv( "CRAZYSIM_LOCKSTEP" );
++		if ( pcLockstep != NULL && pcLockstep[0] != '\0' && pcLockstep[0] != '0' )
++		{
++			prvStartTimeNs = prvGetTimeNs();
++			return;
++		}
++	}
++
++	/* Initialise the structure with the current timer information. */
++	iRet = getitimer( ITIMER_REAL, &itimer );
++	if ( iRet )
++	{
++		prvFatalError( "getitimer", errno );
++	}
++
++	/* Set the interval between timer events. */
++	itimer.it_interval.tv_sec = 0;
++	itimer.it_interval.tv_usec = portTICK_RATE_MICROSECONDS;
++
++	/* Set the current count-down. */
++	itimer.it_value.tv_sec = 0;
++	itimer.it_value.tv_usec = portTICK_RATE_MICROSECONDS;
++
++	/* Set-up the timer interrupt. */
++	iRet = setitimer( ITIMER_REAL, &itimer, NULL );
++	if ( iRet )
++	{
++		prvFatalError( "setitimer", errno );
++	}
++
++	prvStartTimeNs = prvGetTimeNs();
++}
++/*-----------------------------------------------------------*/
++
++static void vPortSystemTickHandler( int sig )
++{
++Thread_t *pxThreadToSuspend;
++Thread_t *pxThreadToResume;
++uint64_t xExpectedTicks;
++
++	uxCriticalNesting++; /* Signals are blocked in this signal handler. */
++
++#if ( configUSE_PREEMPTION == 1 )
++	pxThreadToSuspend = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++#endif
++
++	/* Tick Increment, accounting for any lost signals or drift in
++	 * the timer. */
++/*
++ *      Comment code to adjust timing according to full demo requirements
++ *      xExpectedTicks = (prvGetTimeNs() - prvStartTimeNs)
++ *		/ (portTICK_RATE_MICROSECONDS * 1000);
++ * do { */
++		xTaskIncrementTick();
++/*		prvTickCount++;
++ *	} while (prvTickCount < xExpectedTicks);
++*/
++
++#if ( configUSE_PREEMPTION == 1 )
++	/* Select Next Task. */
++	vTaskSwitchContext();
++
++	pxThreadToResume = prvGetThreadFromTask( xTaskGetCurrentTaskHandle() );
++
++	prvSwitchThread(pxThreadToResume, pxThreadToSuspend);
++#endif
++
++	uxCriticalNesting--;
++}
++/*-----------------------------------------------------------*/
++
++void vPortThreadDying( void *pxTaskToDelete, volatile BaseType_t *pxPendYield )
++{
++Thread_t *pxThread = prvGetThreadFromTask( pxTaskToDelete );
++
++	pxThread->xDying = pdTRUE;
++}
++
++void vPortCancelThread( void *pxTaskToDelete )
++{
++Thread_t *pxThreadToCancel = prvGetThreadFromTask( pxTaskToDelete );
++
++	/*
++	 * The thread has already been suspended so it can be safely cancelled.
++	 */
++	pthread_cancel( pxThreadToCancel->pthread );
++	pthread_join( pxThreadToCancel->pthread, NULL );
++}
++/*-----------------------------------------------------------*/
++
++static void *prvWaitForStart( void * pvParams )
++{
++Thread_t *pxThread = pvParams;
++
++	prvSuspendSelf(pxThread);
++
++	/* Resumed for the first time, unblocks all signals. */
++	uxCriticalNesting = 0;
++	vPortEnableInterrupts();
++
++	/* Call the task's entry point. */
++	pxThread->pxCode( pxThread->pvParams );
++
++	return NULL;
++}
++/*-----------------------------------------------------------*/
++
++static void prvSwitchThread( Thread_t *pxThreadToResume,
++							 Thread_t *pxThreadToSuspend )
++{
++BaseType_t uxSavedCriticalNesting;
++
++	if ( pxThreadToSuspend != pxThreadToResume )
++	{
++		/*
++		 * Switch tasks.
++		 *
++		 * The critical section nesting is per-task, so save it on the
++		 * stack of the current (suspending thread), restoring it when
++		 * we switch back to this task.
++		 */
++		uxSavedCriticalNesting = uxCriticalNesting;
++
++		prvResumeThread( pxThreadToResume );
++		if ( pxThreadToSuspend->xDying )
++		{
++			event_delete(pxThreadToSuspend->ev);
++			pthread_exit( NULL );
++		}
++		prvSuspendSelf( pxThreadToSuspend );
++
++		uxCriticalNesting = uxSavedCriticalNesting;
++	}
++}
++/*-----------------------------------------------------------*/
++
++static void prvSuspendSelf( Thread_t *thread )
++{
++int iSig;
++
++	/*
++	 * Suspend this thread by waiting for a pthread_cond_signal event.
++	 *
++	 * A suspended thread must not handle signals (interrupts) so
++	 * all signals must be blocked by calling this from:
++	 *
++	 * - Inside a critical section (vPortEnterCritical() /
++	 *   vPortExitCritical()).
++	 *
++	 * - From a signal handler that has all signals masked.
++	 *
++	 * - A thread with all signals blocked with pthread_sigmask().
++        */
++    event_wait(thread->ev);
++}
++
++/*-----------------------------------------------------------*/
++
++static void prvResumeThread( Thread_t *xThreadId )
++{
++	if ( pthread_self() != xThreadId->pthread )
++	{
++		event_signal(xThreadId->ev);
++	}
++}
++/*-----------------------------------------------------------*/
++
++static void prvSetupSignalsAndSchedulerPolicy( void )
++{
++struct sigaction sigresume, sigtick;
++int iRet;
++
++	hMainThread = pthread_self();
++
++	/* Initialise common signal masks. */
++	sigemptyset( &xResumeSignals );
++	sigaddset( &xResumeSignals, SIG_RESUME );
++	sigfillset( &xAllSignals );
++	/* Don't block SIGINT so this can be used to break into GDB while
++	 * in a critical section. */
++	sigdelset( &xAllSignals, SIGINT );
++
++	/*
++	 * Block all signals in this thread so all new threads
++	 * inherits this mask.
++	 *
++	 * When a thread is resumed for the first time, all signals
++	 * will be unblocked.
++	 */
++	(void)pthread_sigmask( SIG_SETMASK, &xAllSignals,
++						   &xSchedulerOriginalSignalMask );
++
++	/* SIG_RESUME is only used with sigwait() so doesn't need a
++	   handler. */
++	sigresume.sa_flags = 0;
++	sigresume.sa_handler = SIG_IGN;
++	sigfillset( &sigresume.sa_mask );
++
++	sigtick.sa_flags = 0;
++	sigtick.sa_handler = vPortSystemTickHandler;
++	sigfillset( &sigtick.sa_mask );
++
++	iRet = sigaction( SIG_RESUME, &sigresume, NULL );
++	if ( iRet )
++	{
++		prvFatalError( "sigaction", errno );
++	}
++
++	iRet = sigaction( SIGALRM, &sigtick, NULL );
++	if ( iRet )
++	{
++		prvFatalError( "sigaction", errno );
++	}
++}
++/*-----------------------------------------------------------*/
++
++unsigned long ulPortGetRunTime( void )
++{
++struct tms xTimes;
++
++	times( &xTimes );
++
++	return ( unsigned long ) xTimes.tms_utime;
++}
++/*-----------------------------------------------------------*/
+diff --git a/src/config/FreeRTOSConfig.h b/src/config/FreeRTOSConfig.h
+index e4c52d1..6e4a3a8 100644
+--- a/src/config/FreeRTOSConfig.h
++++ b/src/config/FreeRTOSConfig.h
+@@ -73,10 +73,13 @@
+ #define configUSE_PREEMPTION		1
+ #ifndef CONFIG_PLATFORM_SITL
+ #define configUSE_IDLE_HOOK			1
+-#else
+-#define configUSE_IDLE_HOOK     0
+-#endif   
+ #define configUSE_TICK_HOOK			0
++#else
++/* Murmur lockstep: the SITL hooks live in socketlink.c.  Outside lockstep
++ * mode they return immediately, so behaviour is unchanged. */
++#define configUSE_IDLE_HOOK     1
++#define configUSE_TICK_HOOK     1
++#endif
+ #define configCPU_CLOCK_HZ			( ( unsigned long ) FREERTOS_MCU_CLOCK_HZ )
+ #define configTICK_RATE_HZ_RAW  1000
+ #define configTICK_RATE_HZ			( ( portTickType ) configTICK_RATE_HZ_RAW )
+diff --git a/src/hal/interface/socketlink.h b/src/hal/interface/socketlink.h
+index 943af7e..0fd9d18 100644
+--- a/src/hal/interface/socketlink.h
++++ b/src/hal/interface/socketlink.h
+@@ -45,6 +45,9 @@ void socketlinkInit();
+ /* Return true if the init was successful */
+ bool socketlinkTest();
+ 
++/* Murmur: true when the simulator drives the clock (CRAZYSIM_LOCKSTEP=1). */
++bool socketlinkIsLockstep(void);
++
+ /* Get the socket link (Only link used in SITL) */
+ struct crtpLinkOperations * socketlinkGetLink();
+ 
+diff --git a/src/hal/src/socketlink.c b/src/hal/src/socketlink.c
+index 0867695..4f41d6c 100644
+--- a/src/hal/src/socketlink.c
++++ b/src/hal/src/socketlink.c
+@@ -48,6 +48,11 @@
+ #include <poll.h>
+ 
+ #include <errno.h>
++#include <pthread.h>
++#include <semaphore.h>
++#include <signal.h>
++#include <unistd.h>
++#include <sys/time.h>
+ 
+ // Global variables for socket management
+ static struct sockaddr_in myaddr;
+@@ -75,6 +80,163 @@ static struct crtpLinkOperations socketlinkOp =
+ static CRTPPacket p;
+ static uint8_t socket_buff[33];
+ 
++/* ---------------------------------------------------------------------------
++ * Murmur lockstep mode (CRAZYSIM_LOCKSTEP=1)
++ *
++ * The simulator owns time.  Each physics step it sends one STEP datagram that
++ * carries all firmware-bound CRTP packets of that step (sensor data and
++ * relayed cflib traffic).  The lockstep thread waits until the firmware is
++ * idle, stores the packets and raises one tick (SIGALRM, exactly as the
++ * POSIX port's timer would).  The tick hook injects the packets into the
++ * CRTP RX queue at that tick; when every task has blocked again the idle
++ * hook answers DONE with the step number and the motor PWM.  No wall-clock
++ * timer runs (see sitl_make/port/port.c), so the firmware's tick count and
++ * everything derived from it are determined by the simulation alone.
++ *
++ * Wire format (little endian):
++ *   hello : 0xF4                       (both directions, replaces 0xF3)
++ *   STEP  : 0xF5 'M' 'L' u32 step  u8 n  { u8 len, len bytes CRTP raw } x n
++ *   DONE  : 0xF6 'M' 'L' u32 step  u16 m1 u16 m2 u16 m3 u16 m4
++ * ------------------------------------------------------------------------- */
++#define LOCKSTEP_HELLO      0xF4
++#define LOCKSTEP_STEP_HDR   0xF5
++#define LOCKSTEP_DONE_HDR   0xF6
++#define LOCKSTEP_MAX_PKTS   64
++#define LOCKSTEP_MAX_DGRAM  4096
++
++extern uint16_t getMotorRatio(int id);
++
++static bool lockstepRequested = false;
++static volatile bool lockstepActive = false;
++static sem_t lockstepIdleSem;
++static pthread_t lockstepThread;
++static uint8_t lockstepInbox[LOCKSTEP_MAX_PKTS][sizeof(((CRTPPacket *)0)->raw)];
++static uint8_t lockstepInboxLen[LOCKSTEP_MAX_PKTS];
++static volatile uint32_t lockstepInboxCount;
++static volatile uint32_t lockstepPendingStep;
++static volatile uint32_t lockstepDoneStep;
++static volatile bool lockstepTickPending = false;
++static volatile bool lockstepDoneDue = false;
++static volatile uint32_t lockstepDroppedPackets = 0;
++
++bool socketlinkIsLockstep(void)
++{
++  return lockstepActive;
++}
++
++static void *lockstepThreadMain(void *arg)
++{
++  static uint8_t buf[LOCKSTEP_MAX_DGRAM];
++  struct timeval tv = {0, 0};
++  (void)arg;
++  (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)); // block forever
++
++  while (1) {
++    ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL);
++    if (n < 0) {
++      if (errno != EINTR) {
++        printf("lockstep: recvfrom error: %s\n", strerror(errno));
++      }
++      continue;
++    }
++    if (n < 8 || buf[0] != LOCKSTEP_STEP_HDR || buf[1] != 'M' || buf[2] != 'L') {
++      printf("lockstep: ignoring unexpected datagram (%d bytes, header 0x%02X)\n", (int)n, buf[0]);
++      continue;
++    }
++
++    // Wait until every firmware task is blocked (idle hook posts).
++    while (sem_wait(&lockstepIdleSem) != 0 && errno == EINTR) {
++    }
++    if (lockstepTickPending || lockstepDoneDue) {
++      printf("lockstep: protocol error, STEP before previous DONE\n");
++    }
++
++    uint32_t step;
++    memcpy(&step, &buf[3], sizeof(step));
++    uint8_t count = buf[7];
++    size_t off = 8;
++    uint32_t k = 0;
++    for (uint8_t i = 0; i < count; i++) {
++      if (off >= (size_t)n) {
++        break;
++      }
++      uint8_t len = buf[off++];
++      if (len == 0 || off + len > (size_t)n) {
++        break;
++      }
++      if (k < LOCKSTEP_MAX_PKTS && len <= sizeof(lockstepInbox[0])) {
++        memcpy(lockstepInbox[k], &buf[off], len);
++        lockstepInboxLen[k] = len;
++        k++;
++      } else {
++        lockstepDroppedPackets++;
++      }
++      off += len;
++    }
++    lockstepInboxCount = k;
++    lockstepPendingStep = step;
++    __sync_synchronize();
++    lockstepTickPending = true;
++    kill(getpid(), SIGALRM);  // one tick, delivered to the (idle) running task
++  }
++  return NULL;
++}
++
++void vApplicationTickHook(void)
++{
++  if (!lockstepActive || !lockstepTickPending) {
++    return;
++  }
++  __sync_synchronize();
++  for (uint32_t k = 0; k < lockstepInboxCount; k++) {
++    CRTPPacket pk;
++    BaseType_t woken = pdFALSE;
++    memcpy(pk.raw, lockstepInbox[k], lockstepInboxLen[k]);
++    pk.size = lockstepInboxLen[k] - 1;  // header byte is not data
++    if (xQueueSendFromISR(crtpPacketDelivery, &pk, &woken) != pdPASS) {
++      lockstepDroppedPackets++;
++    }
++  }
++  lockstepDoneStep = lockstepPendingStep;
++  lockstepTickPending = false;
++  lockstepDoneDue = true;
++}
++
++void vApplicationIdleHook(void)
++{
++  sigset_t alrm, oldMask, waitMask;
++
++  if (!lockstepActive) {
++    return;
++  }
++
++  if (lockstepDoneDue) {
++    uint8_t d[15];
++    uint32_t step = lockstepDoneStep;
++    lockstepDoneDue = false;
++    d[0] = LOCKSTEP_DONE_HDR;
++    d[1] = 'M';
++    d[2] = 'L';
++    memcpy(&d[3], &step, sizeof(step));
++    for (int i = 0; i < 4; i++) {
++      uint16_t m = getMotorRatio(i);
++      memcpy(&d[7 + 2 * i], &m, sizeof(m));
++    }
++    (void)sendto(fd, d, sizeof(d), 0, (struct sockaddr *)&remaddr, addrlen);
++  }
++
++  // Block SIGALRM, announce idle, then wait for the next tick atomically
++  // (sigsuspend), so a tick raised right after the post cannot be lost.
++  sigemptyset(&alrm);
++  sigaddset(&alrm, SIGALRM);
++  pthread_sigmask(SIG_BLOCK, &alrm, &oldMask);
++  sem_post(&lockstepIdleSem);
++  waitMask = oldMask;
++  sigdelset(&waitMask, SIGALRM);
++  sigsuspend(&waitMask);
++  pthread_sigmask(SIG_SETMASK, &oldMask, NULL);
++}
++
+ static void socketlinkTask(void *param)
+ {
+   int recvlen;
+@@ -189,6 +351,50 @@ void socketlinkInit()
+   fds[0].fd = fd;
+   fds[0].events = POLLIN;
+ 
++  {
++    const char *ls = getenv("CRAZYSIM_LOCKSTEP");
++    lockstepRequested = (ls != NULL && ls[0] != '\0' && ls[0] != '0');
++  }
++
++  if (lockstepRequested) {
++    // Lockstep handshake: no ticks exist yet, so use a socket timeout
++    // (not vTaskDelay) to resend the hello until the simulator answers.
++    struct timeval tv = {0, 200000};
++    uint8_t hello = LOCKSTEP_HELLO;
++    uint8_t reply[64];
++    bool warned = false;
++    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++    printf("lockstep: waiting for simulator ...\n");
++    while (1) {
++      (void)sendto(fd, &hello, 1, 0, (struct sockaddr *)&remaddr, addrlen);
++      ssize_t r = recvfrom(fd, reply, sizeof(reply), 0, (struct sockaddr *)&remaddr, &addrlen);
++      if (r == 1 && reply[0] == LOCKSTEP_HELLO) {
++        break;
++      }
++      if (r == 1 && reply[0] == 0xF3 && !warned) {
++        printf("lockstep: ERROR simulator is not in lockstep mode (start crazysim.py with --lockstep)\n");
++        warned = true;
++      }
++    }
++    printf("lockstep: connected, simulator drives the clock\n");
++
++    crtpPacketDelivery = xQueueCreate(2000, sizeof(CRTPPacket));
++    DEBUG_QUEUE_MONITOR_REGISTER(crtpPacketDelivery);
++    sem_init(&lockstepIdleSem, 0, 0);
++    {
++      // The lockstep thread is not a FreeRTOS task: it must never receive
++      // the tick signal, so it starts with every signal blocked.
++      sigset_t all, old;
++      sigfillset(&all);
++      pthread_sigmask(SIG_BLOCK, &all, &old);
++      pthread_create(&lockstepThread, NULL, lockstepThreadMain, NULL);
++      pthread_sigmask(SIG_SETMASK, &old, NULL);
++    }
++    lockstepActive = true;
++    isInit = true;
++    return;
++  }
++
+   // Wait for validation by the SITL instance
+   DEBUG_PRINT("Waiting for connection with gazebo ... \n");
+   bool commInitialized = false;
+diff --git a/src/modules/src/power_distribution_sitl.c b/src/modules/src/power_distribution_sitl.c
+index f9fe7e8..cf39da2 100644
+--- a/src/modules/src/power_distribution_sitl.c
++++ b/src/modules/src/power_distribution_sitl.c
+@@ -42,6 +42,7 @@
+ #include "math.h"
+ 
+ #include "crtp.h"
++#include "socketlink.h"
+ 
+ #include "debug.h"
+ 
+@@ -211,7 +212,8 @@ void motorsSetRatio(const motors_thrust_pwm_t* motorPwm)
+   motorPower.m3 = motorPwm->motors.m3;
+   motorPower.m4 = motorPwm->motors.m4;
+ 
+-  if (xTaskGetTickCount() - lastSentTime >= M2T(1)){
++  // Murmur lockstep: the motor values travel in the DONE reply instead.
++  if (!socketlinkIsLockstep() && xTaskGetTickCount() - lastSentTime >= M2T(1)){
+     memcpy(p.data , (uint8_t *) &motorPower , p.size);
+     crtpSendPacket(&p);
+     lastSentTime = xTaskGetTickCount();
+diff --git a/tools/crazyflie-simulation b/tools/crazyflie-simulation
+index 89d8cf7..7afd6d2 160000
+--- a/tools/crazyflie-simulation
++++ b/tools/crazyflie-simulation
+@@ -1 +1 @@
+-Subproject commit 89d8cf79fb722bf4bd7e363ade7d90d6c45d6d5d
++Subproject commit 7afd6d2fc1f763c75ebb668dfe6709ac6418bba7
+-- 
+2.34.1
+

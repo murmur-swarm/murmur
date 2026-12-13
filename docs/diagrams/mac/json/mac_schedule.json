@@ -1,0 +1,7 @@
+{
+  "title": "MAC Superframe - 40ms Slots - 3 dornes",
+  "slot_ms": 40,
+  "channels": {
+    "CH1": ["Beacon", "Ranging 1-2", "Ranging 1-3", "Ranging 2-3"]
+  }
+}

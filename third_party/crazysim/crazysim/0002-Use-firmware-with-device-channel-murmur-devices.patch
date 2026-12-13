@@ -1,0 +1,21 @@
+From 5a813b376c9bd886bc79660345c0bf3002b48f36 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 20:16:52 +0000
+Subject: [PATCH 2/3] Use firmware with device channel (murmur/devices)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ crazyflie-firmware | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crazyflie-firmware b/crazyflie-firmware
+index c7896bb..77f54b3 160000
+--- a/crazyflie-firmware
++++ b/crazyflie-firmware
+@@ -1 +1 @@
+-Subproject commit c7896bbd2463d9647031df79a4c9bbec3a774bc0
++Subproject commit 77f54b336a12be78b91c6914fda51029f4ba06ea
+-- 
+2.34.1
+

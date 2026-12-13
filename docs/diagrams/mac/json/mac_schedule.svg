@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="160">
+<style>
+text { font-family: Calibri, sans-serif; font-size: 14px; }
+.title { font-size: 20px; font-weight: bold; }
+.channel { font-weight: bold; }
+.slot { stroke: #333; stroke-width: 1; rx: 6; }
+.time { font-size: 12px; fill: #555; }
+</style>
+<text x="30" y="30" class="title">MAC Superframe - 40ms Slots - 3 dornes</text>
+<text x="110" y="55" class="time" text-anchor="middle">0ms</text>
+<line x1="110" y1="62" x2="110" y2="130" stroke="#AAA" stroke-dasharray="3,3"/>
+<text x="230" y="55" class="time" text-anchor="middle">40ms</text>
+<line x1="230" y1="62" x2="230" y2="130" stroke="#AAA" stroke-dasharray="3,3"/>
+<text x="350" y="55" class="time" text-anchor="middle">80ms</text>
+<line x1="350" y1="62" x2="350" y2="130" stroke="#AAA" stroke-dasharray="3,3"/>
+<text x="470" y="55" class="time" text-anchor="middle">120ms</text>
+<line x1="470" y1="62" x2="470" y2="130" stroke="#AAA" stroke-dasharray="3,3"/>
+<text x="590" y="55" class="time" text-anchor="middle">160ms</text>
+<line x1="590" y1="62" x2="590" y2="130" stroke="#AAA" stroke-dasharray="3,3"/>
+<text x="30" y="105" class="channel">CH1</text>
+<rect x="110" y="73" width="120" height="50" fill="#A9D6E5" class="slot"/>
+<text x="170.0" y="100" text-anchor="middle" dominant-baseline="middle">Beacon</text>
+<rect x="230" y="73" width="120" height="50" fill="#FFD6A5" class="slot"/>
+<text x="290.0" y="100" text-anchor="middle" dominant-baseline="middle">Ranging 1-2</text>
+<rect x="350" y="73" width="120" height="50" fill="#FFD6A5" class="slot"/>
+<text x="410.0" y="100" text-anchor="middle" dominant-baseline="middle">Ranging 1-3</text>
+<rect x="470" y="73" width="120" height="50" fill="#FFD6A5" class="slot"/>
+<text x="530.0" y="100" text-anchor="middle" dominant-baseline="middle">Ranging 2-3</text>
+</svg>

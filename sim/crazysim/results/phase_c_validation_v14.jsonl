@@ -1,0 +1,42 @@
+{"check": "ideal4: every pair measured every cycle", "pass": true, "detail": "82/82 cycles with all 6 pairs (492 ranges)"}
+{"check": "ideal4: initiator/responder/block as Algorithm 1 (Python balanced_schedule)", "pass": true, "detail": "0 mismatches"}
+{"check": "ideal4: every copy got all N reports every cycle", "pass": true, "detail": "328/328 (copy, cycle)"}
+{"check": "ideal4: range error (ideal medium)", "pass": true, "detail": "mean +0.30 mm, std 1.19 mm, max |err| 3.40 mm"}
+{"check": "ideal4: shared cm value rounds the range", "pass": true, "detail": "max |cm - d| = 3.70 mm"}
+{"check": "ideal4: beacon period = T_cyc (reference clock)", "pass": true, "detail": "T_cyc 29500.0 us, measured 29500.0000 us (max dev 0.01 ns)"}
+{"check": "ideal4: frame times vs Eq. (4), cycles >= 2 (sniffer)", "pass": true, "detail": "max |deviation| P 9.4 ns, Q 16.0 ns, G 31.8 ns, D 8.8 ns"}
+{"check": "ideal4: Lemma 1 (guard 500 us >= 2 eps + t_p + t_on)", "pass": true, "detail": "eps 9.4 ns -> need 16.0 us; silent gap between blocks min 1053.4 us"}
+{"check": "ideal4: clock-rate estimate eta vs truth", "pass": true, "detail": "max |eta - truth| 0.82 ppb"}
+{"check": "ideal4: no late frame, partial FINAL, collision", "pass": true, "detail": "events {}, collisions 0"}
+{"check": "ideal6: every pair measured every cycle", "pass": true, "detail": "47/47 cycles with all 15 pairs (705 ranges)"}
+{"check": "ideal6: initiator/responder/block as Algorithm 1 (Python balanced_schedule)", "pass": true, "detail": "0 mismatches"}
+{"check": "ideal6: every copy got all N reports every cycle", "pass": true, "detail": "282/282 (copy, cycle)"}
+{"check": "ideal6: range error (ideal medium)", "pass": true, "detail": "mean +0.00 mm, std 1.33 mm, max |err| 3.75 mm"}
+{"check": "ideal6: shared cm value rounds the range", "pass": true, "detail": "max |cm - d| = 4.66 mm"}
+{"check": "ideal6: beacon period = T_cyc (reference clock)", "pass": true, "detail": "T_cyc 50500.0 us, measured 50500.0000 us (max dev 0.01 ns)"}
+{"check": "ideal6: frame times vs Eq. (4), cycles >= 2 (sniffer)", "pass": true, "detail": "max |deviation| P 13.1 ns, Q 23.6 ns, G 42.5 ns, D 14.7 ns"}
+{"check": "ideal6: Lemma 1 (guard 500 us >= 2 eps + t_p + t_on)", "pass": true, "detail": "eps 13.1 ns -> need 16.0 us; silent gap between blocks min 1047.9 us"}
+{"check": "ideal6: clock-rate estimate eta vs truth", "pass": true, "detail": "max |eta - truth| 0.66 ppb"}
+{"check": "ideal6: no late frame, partial FINAL, collision", "pass": true, "detail": "events {}, collisions 0"}
+{"check": "firmware6: every pair measured every cycle", "pass": true, "detail": "24/24 cycles with all 15 pairs (360 ranges)"}
+{"check": "firmware6: initiator/responder/block as Algorithm 1 (Python balanced_schedule)", "pass": true, "detail": "0 mismatches"}
+{"check": "firmware6: every copy got all N reports every cycle", "pass": true, "detail": "144/144 (copy, cycle)"}
+{"check": "firmware6: range error (ideal medium)", "pass": true, "detail": "mean -0.07 mm, std 1.32 mm, max |err| 3.57 mm"}
+{"check": "firmware6: shared cm value rounds the range", "pass": true, "detail": "max |cm - d| = 4.54 mm"}
+{"check": "firmware6: beacon period = T_cyc (reference clock)", "pass": true, "detail": "T_cyc 132000.0 us, measured 132000.0000 us (max dev 0.01 ns)"}
+{"check": "firmware6: frame times vs Eq. (4), cycles >= 2 (sniffer)", "pass": true, "detail": "max |deviation| P 13.0 ns, Q 29.8 ns, G 88.0 ns, D 14.8 ns"}
+{"check": "firmware6: Lemma 1 (guard 5000 us >= 2 eps + t_p + t_on)", "pass": true, "detail": "eps 13.0 ns -> need 16.0 us; silent gap between blocks min 6730.7 us"}
+{"check": "firmware6: clock-rate estimate eta vs truth", "pass": true, "detail": "max |eta - truth| 0.54 ppb"}
+{"check": "firmware6: no late frame, partial FINAL, collision", "pass": true, "detail": "events {}, collisions 0"}
+{"check": "loss6: ranging ratio rho (measured & reported)", "pass": true, "detail": "firmware 0.8503, Python model 95% band [0.8486, 0.8674] (384 cycles)"}
+{"check": "loss6: delivery ratio to the other copies", "pass": true, "detail": "firmware 0.8105, Python model 95% band [0.8052, 0.8252] (384 cycles)"}
+{"check": "loss6: partial FINALs per block (firmware semantics)", "pass": true, "detail": "firmware 0.2823, expected 0.2640 [0.2433, 0.2846]; Python model 0.2639 (silent responder without beacon)"}
+{"check": "loss6: abandoned blocks per block (firmware semantics)", "pass": true, "detail": "firmware 0.0005, expected 0.0009 [0.0000, 0.0028]; Python model 0.0009 (silent responder without beacon)"}
+{"check": "noholdover6: ranging ratio rho (measured & reported)", "pass": true, "detail": "firmware 0.5955, Python model 95% band [0.5658, 0.6091] (384 cycles)"}
+{"check": "noholdover6: delivery ratio to the other copies", "pass": true, "detail": "firmware 0.5643, Python model 95% band [0.5400, 0.5785] (384 cycles)"}
+{"check": "noholdover6: partial FINALs per block (firmware semantics)", "pass": true, "detail": "firmware 0.2245, expected 0.2217 [0.2023, 0.2412]; Python model 0.4832 (silent responder without beacon)"}
+{"check": "noholdover6: abandoned blocks per block (firmware semantics)", "pass": true, "detail": "firmware 0.0016, expected 0.0008 [0.0000, 0.0026]; Python model 0.0137 (silent responder without beacon)"}
+{"check": "realistic6: ranging ratio and per-pair error", "pass": true, "detail": "rho 1.0000, delta 1.0000, per-pair std <= 45.0 mm, mean error -69 mm at 2.0 m .. -5 mm at 4.5 m"}
+{"check": "determinism: same seed -> identical firmware logs and radio trace", "pass": true, "detail": "seed 5: a21c957b307b / a21c957b307b, seed 6: 6958df9de6bc"}
+{"check": "motion4: range refers to the RESPONSE instant (Prop. 2)", "pass": true, "detail": "317 ranges at |d_dot| > 0.5 m/s (max 2.3 m/s, lever d_dot (t_Q - t_P) up to 8.2 mm): vs d(t_Q) slope +0.003, RMS 1.29 mm; vs d(t_P) slope +1.004, RMS 3.46 mm"}
+{"check": "motion4: completeness while flying", "pass": true, "detail": "rho 1.0000, delta 1.0000"}

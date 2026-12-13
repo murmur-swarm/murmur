@@ -1,0 +1,24 @@
+# Copies of the shared sources (made by 'make sync', see ../../Makefile):
+# the same files the SITL build compiles.
+obj-y += mu_protocol.o mu_ilv_schedule.o
+obj-y += deca_device.o deca_params_init.o
+obj-y += ms_ekf.o ms_cycle.o ms_dither.o ms_guidance.o ms_swarm.o
+obj-y += murmur_app.o
+ccflags-y += -I$(OOT)/src -I$(OOT)/src/shim -I$(OOT)/src/ext
+# vendor Decawave driver: keep its warnings visible but not fatal
+CFLAGS_deca_device.o += -Wno-error
+CFLAGS_deca_params_init.o += -Wno-error
+
+# float build: unsuffixed constants are single precision in the swarm
+# library (the firmware compiles with -Wdouble-promotion -Werror)
+ifeq ($(MURMUR_FLOAT),1)
+CFLAGS_ms_ekf.o += -fsingle-precision-constant
+CFLAGS_ms_cycle.o += -fsingle-precision-constant
+CFLAGS_ms_dither.o += -fsingle-precision-constant
+CFLAGS_ms_guidance.o += -fsingle-precision-constant
+CFLAGS_ms_swarm.o += -fsingle-precision-constant
+endif
+
+# The app keeps swarm time and timing in double on purpose (low rate, a few
+# operations per 2 ms; float time would lose precision over long flights).
+CFLAGS_murmur_app.o += -Wno-double-promotion

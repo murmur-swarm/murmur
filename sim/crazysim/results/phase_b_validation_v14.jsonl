@@ -1,0 +1,17 @@
+{"check": "ideal: exchanges", "pass": true, "detail": "80 ranges (>= 79)"}
+{"check": "ideal: DS-TWR error", "pass": true, "detail": "mean +0.34 mm, std 1.10 mm, max |err| 1.94 mm (true 3.0000 m)"}
+{"check": "ideal: SS-TWR drift error vs theory", "pass": true, "detail": "measured +2.4063 m, theory c*Da*(e_r-e_i)/2 = +2.4059 m"}
+{"check": "ideal: medium/chip agree on late TX", "pass": true, "detail": "late TX detected only by the medium: 0"}
+{"check": "wrap: exchanges", "pass": true, "detail": "80 ranges (>= 79)"}
+{"check": "wrap: DS-TWR error", "pass": true, "detail": "mean -0.04 mm, std 1.01 mm, max |err| 2.29 mm (true 3.0000 m)"}
+{"check": "wrap: SS-TWR drift error vs theory", "pass": true, "detail": "measured -1.5735 m, theory c*Da*(e_r-e_i)/2 = -1.5734 m"}
+{"check": "wrap: medium/chip agree on late TX", "pass": true, "detail": "late TX detected only by the medium: 0"}
+{"check": "wrap: 40-bit wrap-around happened during the run", "pass": true, "detail": "responder RX stamps decrease once"}
+{"check": "late: reply delay 578 us refused by the chip", "pass": true, "detail": "0 ranges, 0 responses on air, initiator RX timeouts 40"}
+{"check": "late: reply delay 583 us accepted", "pass": true, "detail": "40 ranges"}
+{"check": "realistic: mean range error within uwb_link 95% band", "pass": true, "detail": "sim -40.0 mm, uwb_link band [-50.7, -32.8] mm"}
+{"check": "realistic: range error std within uwb_link 95% band", "pass": true, "detail": "sim 39.6 mm, uwb_link band [35.7, 47.2] mm (1180 ranges)"}
+{"check": "loss: frame loss ratio within uwb_link 95% band", "pass": true, "detail": "sim 16.60% of 3000 frames, uwb_link band [15.93, 18.47]%"}
+{"check": "collision: simultaneous POLLs corrupt each other", "pass": true, "detail": "41 collisions, 41 receptions while busy, 0 ranges"}
+{"check": "capture: the stronger POLL survives", "pass": true, "detail": "40 ranges, all with drone [0], 0 collisions"}
+{"check": "determinism: same seed -> identical ranges and radio trace", "pass": true, "detail": "seed 5: 3295436ae5fb / 3295436ae5fb, seed 6: 96ba17318b85"}

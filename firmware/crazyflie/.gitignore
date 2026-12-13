@@ -1,0 +1,7 @@
+build/
+*.o
+*.o.cmd
+.*.cmd
+*.a
+built-in.*
+modules.order

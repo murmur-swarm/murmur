@@ -1,0 +1,30 @@
+From c1cf0c5967d7f1238305fd95858f281c89f53e80 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 19:35:03 +0200
+Subject: [PATCH 4/4] stabilizer.c: include usddeck.h for cf2 builds (commented
+ out for SITL upstream)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014Hof4oakykPte6qfFN3maT
+---
+ src/modules/src/stabilizer.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/modules/src/stabilizer.c b/src/modules/src/stabilizer.c
+index 23a38a8..cb7dce7 100644
+--- a/src/modules/src/stabilizer.c
++++ b/src/modules/src/stabilizer.c
+@@ -53,7 +53,9 @@
+ #include "supervisor.h"
+ 
+ #include "estimator.h"
+-//#include "usddeck.h"
++#if defined(CONFIG_DECK_USD) && !defined(CONFIG_PLATFORM_SITL)
++#include "usddeck.h"   /* Murmur: needed by the cf2 build (commented out upstream for SITL) */
++#endif
+ #include "quatcompress.h"
+ #include "statsCnt.h"
+ #include "static_mem.h"
+-- 
+2.34.1
+

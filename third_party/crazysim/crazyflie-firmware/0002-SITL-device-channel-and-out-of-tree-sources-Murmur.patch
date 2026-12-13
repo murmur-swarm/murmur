@@ -1,0 +1,503 @@
+From 77f54b336a12be78b91c6914fda51029f4ba06ea Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 20:16:52 +0000
+Subject: [PATCH 2/4] SITL: device channel and out-of-tree sources (Murmur)
+
+Lockstep link gains a device channel for simulated peripherals that need
+exact timing, such as a virtual UWB radio:
+- STEP may carry device data (handed to the device before the tick);
+  DONE carries the device output.
+- EVT/EVT_DONE deliver a device event as an interrupt without a tick,
+  at its exact simulated time; xLockstepIrqDispatch() in the copied POSIX
+  port decides between tick and interrupt.
+- sitl_device.h: sitlDeviceOps_t (onStep, onEvent, takeOutput) and the
+  weak sitlExtInit() hook, called after stabilizerInit in SITL.
+- CMake: SITL_EXTRA_DIRS / SITL_EXTRA_INCLUDES compile out-of-tree
+  sources into cf2.
+
+Without a device or extra sources the behaviour is unchanged (Phase A
+determinism check: same trajectory hash e1af700f...).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012BCrj3L3WGhbApgbJAEGd2
+---
+ sitl_make/CMakeLists.txt        |  16 +++
+ sitl_make/LOCKSTEP.md           |  33 +++++
+ sitl_make/port/port.c           |   9 +-
+ src/hal/interface/sitl_device.h |  35 ++++++
+ src/hal/src/socketlink.c        | 210 +++++++++++++++++++++++++-------
+ src/modules/src/system.c        |   9 ++
+ tools/crazyflie-simulation      |   2 +-
+ 7 files changed, 268 insertions(+), 46 deletions(-)
+ create mode 100644 src/hal/interface/sitl_device.h
+
+diff --git a/sitl_make/CMakeLists.txt b/sitl_make/CMakeLists.txt
+index 3881ace..f3abeaf 100644
+--- a/sitl_make/CMakeLists.txt
++++ b/sitl_make/CMakeLists.txt
+@@ -242,6 +242,22 @@ set(SRCS
+ )
+ 
+ # Create an executable
++# Murmur: out-of-tree SITL sources.  SITL_EXTRA_DIRS is a ;-separated list
++# of directories whose *.c files are compiled into cf2 (they may define
++# sitlExtInit(), see src/hal/interface/sitl_device.h); SITL_EXTRA_INCLUDES
++# adds include directories.  Both default to empty (upstream behaviour).
++set(SITL_EXTRA_DIRS "" CACHE STRING "Extra SITL source directories (;-separated)")
++set(SITL_EXTRA_INCLUDES "" CACHE STRING "Extra SITL include directories (;-separated)")
++foreach(dir ${SITL_EXTRA_DIRS})
++  file(GLOB EXTRA_C_SRCS CONFIGURE_DEPENDS ${dir}/*.c)
++  list(APPEND SRCS ${EXTRA_C_SRCS})
++  include_directories(${dir})
++  message(STATUS "SITL extra sources from ${dir}")
++endforeach()
++foreach(dir ${SITL_EXTRA_INCLUDES})
++  include_directories(${dir})
++endforeach()
++
+ add_executable(cf2 ${SRCS})
+ 
+ target_link_libraries(cf2 ${CMAKE_THREAD_LIBS_INIT} m)
+diff --git a/sitl_make/LOCKSTEP.md b/sitl_make/LOCKSTEP.md
+index f2fe5e6..81dc6f8 100644
+--- a/sitl_make/LOCKSTEP.md
++++ b/sitl_make/LOCKSTEP.md
+@@ -60,3 +60,36 @@ upstream CrazySim. A mode mismatch is reported by both sides at the handshake.
+ - 4 drones with `--sensor-noise --downwash`: identical files with and without
+   two CPU-saturating background processes (6.5 s vs 11.0 s wall for 14 s
+   simulated).
++
++## Device channel (simulated hardware outside the firmware tree)
++
++Simulated peripherals that need exact timing (e.g. a virtual UWB radio) use
++the device channel of the same link:
++
++| Message | Bytes |
++|---|---|
++| STEP (extended) | as above, then optional `u16 dlen`, dlen bytes of device data |
++| DONE (extended) | as above, then `u16 olen`, olen bytes of device output (if any) |
++| EVT      | `0xF7 'M' 'L'`, `u32 id`, `u16 dlen`, dlen bytes of device data |
++| EVT_DONE | `0xF8 'M' 'L'`, `u32 id`, `u16 olen`, olen bytes of device output |
++
++An EVT is delivered like a tick (wait until idle, then SIGALRM) but counts no
++tick: the port (`sitl_make/port/port.c`) asks `xLockstepIrqDispatch()`
++whether the signal is a device interrupt. The device's `onEvent` runs in
++interrupt context at the event's simulated time; tasks it wakes run to
++completion before EVT_DONE is sent. The firmware side is a
++`sitlDeviceOps_t` (`src/hal/interface/sitl_device.h`), registered from
++`sitlExtInit()`.
++
++Out-of-tree sources: configure with
++`-DSITL_EXTRA_DIRS="dir1;dir2" -DSITL_EXTRA_INCLUDES="inc1;inc2"`. Every
++`*.c` in those directories is compiled into `cf2`, and the weak
++`sitlExtInit()` hook (called after `stabilizerInit`) can be defined there.
++
++Simulator side: `crazysim.py --lockstep --plugin FILE.py:Class
++[--plugin-config CFG]`. The class is constructed as `Class(sim, cfg, seed)`
++and may implement `step_data(agent, t) -> bytes`, `on_output(agent, t,
++data)`, `run_until(t_end)` (calling `sim.device_event(agent, payload)` for
++each event before `t_end`), and `close()`; it reads drone states with
++`sim.agent_pose(i)` and `sim.agent_velocity(i)`. Without a plugin, STEP and
++DONE are byte-identical to the format above (Phase A results are unchanged).
+diff --git a/sitl_make/port/port.c b/sitl_make/port/port.c
+index 6f6b640..7f01da5 100644
+--- a/sitl_make/port/port.c
++++ b/sitl_make/port/port.c
+@@ -365,6 +365,8 @@ int iRet;
+ }
+ /*-----------------------------------------------------------*/
+ 
++extern BaseType_t xLockstepIrqDispatch( void );
++
+ static void vPortSystemTickHandler( int sig )
+ {
+ Thread_t *pxThreadToSuspend;
+@@ -384,7 +386,12 @@ uint64_t xExpectedTicks;
+  *      xExpectedTicks = (prvGetTimeNs() - prvStartTimeNs)
+  *		/ (portTICK_RATE_MICROSECONDS * 1000);
+  * do { */
+-		xTaskIncrementTick();
++		/* Murmur lockstep: a SIGALRM is either one tick or one device
++		 * interrupt (no tick counted), see socketlink.c. */
++		if ( xLockstepIrqDispatch() == pdFALSE )
++		{
++			xTaskIncrementTick();
++		}
+ /*		prvTickCount++;
+  *	} while (prvTickCount < xExpectedTicks);
+ */
+diff --git a/src/hal/interface/sitl_device.h b/src/hal/interface/sitl_device.h
+new file mode 100644
+index 0000000..7f142af
+--- /dev/null
++++ b/src/hal/interface/sitl_device.h
+@@ -0,0 +1,35 @@
++/**
++ * SITL device channel (Murmur): lets simulated hardware (e.g. a virtual
++ * radio) live outside the firmware tree and exchange data with the
++ * simulator through the lockstep link (see sitl_make/LOCKSTEP.md).
++ *
++ * All callbacks run in interrupt context (inside the POSIX port's signal
++ * handler): they may only touch device state and use FromISR APIs.
++ */
++#ifndef __SITL_DEVICE_H__
++#define __SITL_DEVICE_H__
++
++#include <stdint.h>
++
++typedef struct {
++  /* Called at each lockstep tick, before tasks run, with the device data the
++   * simulator attached to the STEP message (may be empty). */
++  void (*onStep)(const uint8_t *data, uint16_t len);
++  /* Called for each device EVT message, at the event's simulated time.  No
++   * tick is counted; tasks woken here run before the reply is sent. */
++  void (*onEvent)(const uint8_t *data, uint16_t len);
++  /* Called when the firmware is idle again, to collect the device's output
++   * for the reply.  Returns the number of bytes written (<= max). */
++  uint16_t (*takeOutput)(uint8_t *buf, uint16_t max);
++} sitlDeviceOps_t;
++
++/* Register the (single) device.  Must be called before the first tick, e.g.
++ * from sitlExtInit().  Device data requires lockstep mode. */
++void sitlDeviceRegister(const sitlDeviceOps_t *ops);
++
++/* Weak hook called once during system start-up (after the stabilizer is
++ * initialised).  Out-of-tree SITL sources (SITL_EXTRA_DIRS) define it to
++ * create their tasks and register devices. */
++void sitlExtInit(void);
++
++#endif /* __SITL_DEVICE_H__ */
+diff --git a/src/hal/src/socketlink.c b/src/hal/src/socketlink.c
+index 4f41d6c..03f1853 100644
+--- a/src/hal/src/socketlink.c
++++ b/src/hal/src/socketlink.c
+@@ -30,6 +30,7 @@
+ 
+ #include "config.h"
+ #include "socketlink.h"
++#include "sitl_device.h"
+ #include "crtp.h"
+ 
+ #include "FreeRTOS.h"
+@@ -85,24 +86,41 @@ static uint8_t socket_buff[33];
+  *
+  * The simulator owns time.  Each physics step it sends one STEP datagram that
+  * carries all firmware-bound CRTP packets of that step (sensor data and
+- * relayed cflib traffic).  The lockstep thread waits until the firmware is
+- * idle, stores the packets and raises one tick (SIGALRM, exactly as the
+- * POSIX port's timer would).  The tick hook injects the packets into the
+- * CRTP RX queue at that tick; when every task has blocked again the idle
+- * hook answers DONE with the step number and the motor PWM.  No wall-clock
+- * timer runs (see sitl_make/port/port.c), so the firmware's tick count and
+- * everything derived from it are determined by the simulation alone.
++ * relayed cflib traffic) and optional device data.  The lockstep thread waits
++ * until the firmware is idle, stores the step and raises one tick (SIGALRM,
++ * exactly as the POSIX port's timer would).  The tick hook hands the device
++ * data to the registered SITL device and injects the packets into the CRTP RX
++ * queue at that tick; when every task has blocked again the idle hook answers
++ * DONE with the step number, the motor PWM and the device output.
++ *
++ * Between steps the simulator may send EVT datagrams for the device (e.g. a
++ * radio frame arriving at a precise time).  They are delivered the same way
++ * but as an interrupt without a tick (see xLockstepIrqDispatch, called by
++ * sitl_make/port/port.c); the reply is EVT_DONE with the device output.
++ *
++ * No wall-clock timer runs (see sitl_make/port/port.c), so the firmware's
++ * tick count and everything derived from it depend on the simulation only.
+  *
+  * Wire format (little endian):
+- *   hello : 0xF4                       (both directions, replaces 0xF3)
+- *   STEP  : 0xF5 'M' 'L' u32 step  u8 n  { u8 len, len bytes CRTP raw } x n
+- *   DONE  : 0xF6 'M' 'L' u32 step  u16 m1 u16 m2 u16 m3 u16 m4
++ *   hello    : 0xF4                          (both directions, replaces 0xF3)
++ *   STEP     : 0xF5 'M' 'L' u32 step u8 n {u8 len, len bytes raw CRTP} x n
++ *              [u16 dlen, dlen bytes device data]           (optional tail)
++ *   DONE     : 0xF6 'M' 'L' u32 step u16 m1 u16 m2 u16 m3 u16 m4
++ *              [u16 olen, olen bytes device output]         (if any)
++ *   EVT      : 0xF7 'M' 'L' u32 id u16 dlen, dlen bytes device data
++ *   EVT_DONE : 0xF8 'M' 'L' u32 id u16 olen, olen bytes device output
+  * ------------------------------------------------------------------------- */
+-#define LOCKSTEP_HELLO      0xF4
+-#define LOCKSTEP_STEP_HDR   0xF5
+-#define LOCKSTEP_DONE_HDR   0xF6
+-#define LOCKSTEP_MAX_PKTS   64
+-#define LOCKSTEP_MAX_DGRAM  4096
++#define LOCKSTEP_HELLO        0xF4
++#define LOCKSTEP_STEP_HDR     0xF5
++#define LOCKSTEP_DONE_HDR     0xF6
++#define LOCKSTEP_EVT_HDR      0xF7
++#define LOCKSTEP_EVT_DONE_HDR 0xF8
++#define LOCKSTEP_MAX_PKTS     64
++#define LOCKSTEP_MAX_DGRAM    8192
++#define LOCKSTEP_MAX_DEV_IN   4096
++#define LOCKSTEP_MAX_DEV_OUT  4096
++
++enum { LOCKSTEP_REPLY_NONE = 0, LOCKSTEP_REPLY_STEP, LOCKSTEP_REPLY_EVT };
+ 
+ extern uint16_t getMotorRatio(int id);
+ 
+@@ -113,17 +131,45 @@ static pthread_t lockstepThread;
+ static uint8_t lockstepInbox[LOCKSTEP_MAX_PKTS][sizeof(((CRTPPacket *)0)->raw)];
+ static uint8_t lockstepInboxLen[LOCKSTEP_MAX_PKTS];
+ static volatile uint32_t lockstepInboxCount;
+-static volatile uint32_t lockstepPendingStep;
+-static volatile uint32_t lockstepDoneStep;
++static uint8_t lockstepDevIn[LOCKSTEP_MAX_DEV_IN];
++static volatile uint16_t lockstepDevInLen;
++static volatile uint32_t lockstepPendingId;
++static volatile uint32_t lockstepReplyId;
+ static volatile bool lockstepTickPending = false;
+-static volatile bool lockstepDoneDue = false;
++static volatile bool lockstepIrqPending = false;
++static volatile int lockstepReplyDue = LOCKSTEP_REPLY_NONE;
+ static volatile uint32_t lockstepDroppedPackets = 0;
++static const sitlDeviceOps_t *sitlDevice = NULL;
++
++void sitlDeviceRegister(const sitlDeviceOps_t *ops)
++{
++  sitlDevice = ops;
++}
+ 
+ bool socketlinkIsLockstep(void)
+ {
+   return lockstepActive;
+ }
+ 
++static void lockstepWaitIdle(void)
++{
++  while (sem_wait(&lockstepIdleSem) != 0 && errno == EINTR) {
++  }
++  if (lockstepTickPending || lockstepIrqPending || lockstepReplyDue != LOCKSTEP_REPLY_NONE) {
++    printf("lockstep: protocol error, new message before previous reply\n");
++  }
++}
++
++static void lockstepStoreDevIn(const uint8_t *data, size_t len)
++{
++  if (len > sizeof(lockstepDevIn)) {
++    printf("lockstep: device data too long (%u bytes), truncated\n", (unsigned)len);
++    len = sizeof(lockstepDevIn);
++  }
++  memcpy(lockstepDevIn, data, len);
++  lockstepDevInLen = (uint16_t)len;
++}
++
+ static void *lockstepThreadMain(void *arg)
+ {
+   static uint8_t buf[LOCKSTEP_MAX_DGRAM];
+@@ -139,20 +185,41 @@ static void *lockstepThreadMain(void *arg)
+       }
+       continue;
+     }
+-    if (n < 8 || buf[0] != LOCKSTEP_STEP_HDR || buf[1] != 'M' || buf[2] != 'L') {
++    if (n < 7 || buf[1] != 'M' || buf[2] != 'L'
++        || (buf[0] != LOCKSTEP_STEP_HDR && buf[0] != LOCKSTEP_EVT_HDR)) {
+       printf("lockstep: ignoring unexpected datagram (%d bytes, header 0x%02X)\n", (int)n, buf[0]);
+       continue;
+     }
+ 
+-    // Wait until every firmware task is blocked (idle hook posts).
+-    while (sem_wait(&lockstepIdleSem) != 0 && errno == EINTR) {
+-    }
+-    if (lockstepTickPending || lockstepDoneDue) {
+-      printf("lockstep: protocol error, STEP before previous DONE\n");
++    uint32_t id;
++    memcpy(&id, &buf[3], sizeof(id));
++
++    if (buf[0] == LOCKSTEP_EVT_HDR) {
++      uint16_t dlen = 0;
++      if (n < 9) {
++        printf("lockstep: short EVT datagram\n");
++        continue;
++      }
++      memcpy(&dlen, &buf[7], sizeof(dlen));
++      if ((size_t)9 + dlen > (size_t)n) {
++        printf("lockstep: truncated EVT datagram\n");
++        continue;
++      }
++      lockstepWaitIdle();           // every task blocked
++      lockstepStoreDevIn(&buf[9], dlen);
++      lockstepPendingId = id;
++      __sync_synchronize();
++      lockstepIrqPending = true;
++      kill(getpid(), SIGALRM);      // interrupt without a tick
++      continue;
+     }
+ 
+-    uint32_t step;
+-    memcpy(&step, &buf[3], sizeof(step));
++    // STEP
++    if (n < 8) {
++      printf("lockstep: short STEP datagram\n");
++      continue;
++    }
++    lockstepWaitIdle();
+     uint8_t count = buf[7];
+     size_t off = 8;
+     uint32_t k = 0;
+@@ -173,8 +240,19 @@ static void *lockstepThreadMain(void *arg)
+       }
+       off += len;
+     }
++    lockstepDevInLen = 0;
++    if (off + 2 <= (size_t)n) {     // optional device data tail
++      uint16_t dlen;
++      memcpy(&dlen, &buf[off], sizeof(dlen));
++      off += 2;
++      if (off + dlen <= (size_t)n) {
++        lockstepStoreDevIn(&buf[off], dlen);
++      } else {
++        printf("lockstep: truncated STEP device data\n");
++      }
++    }
+     lockstepInboxCount = k;
+-    lockstepPendingStep = step;
++    lockstepPendingId = id;
+     __sync_synchronize();
+     lockstepTickPending = true;
+     kill(getpid(), SIGALRM);  // one tick, delivered to the (idle) running task
+@@ -182,12 +260,33 @@ static void *lockstepThreadMain(void *arg)
+   return NULL;
+ }
+ 
++/* Called by the POSIX port's SIGALRM handler (sitl_make/port/port.c) before
++ * it would count a tick.  Returns pdTRUE if this signal was a device
++ * interrupt (then no tick is counted). */
++BaseType_t xLockstepIrqDispatch(void)
++{
++  if (!lockstepActive || !lockstepIrqPending) {
++    return pdFALSE;
++  }
++  __sync_synchronize();
++  if (sitlDevice != NULL && sitlDevice->onEvent != NULL) {
++    sitlDevice->onEvent(lockstepDevIn, lockstepDevInLen);
++  }
++  lockstepReplyId = lockstepPendingId;
++  lockstepIrqPending = false;
++  lockstepReplyDue = LOCKSTEP_REPLY_EVT;
++  return pdTRUE;
++}
++
+ void vApplicationTickHook(void)
+ {
+   if (!lockstepActive || !lockstepTickPending) {
+     return;
+   }
+   __sync_synchronize();
++  if (sitlDevice != NULL && sitlDevice->onStep != NULL) {
++    sitlDevice->onStep(lockstepDevIn, lockstepDevInLen);
++  }
+   for (uint32_t k = 0; k < lockstepInboxCount; k++) {
+     CRTPPacket pk;
+     BaseType_t woken = pdFALSE;
+@@ -197,9 +296,42 @@ void vApplicationTickHook(void)
+       lockstepDroppedPackets++;
+     }
+   }
+-  lockstepDoneStep = lockstepPendingStep;
++  lockstepReplyId = lockstepPendingId;
+   lockstepTickPending = false;
+-  lockstepDoneDue = true;
++  lockstepReplyDue = LOCKSTEP_REPLY_STEP;
++}
++
++static void lockstepSendReply(void)
++{
++  static uint8_t d[17 + LOCKSTEP_MAX_DEV_OUT];
++  size_t len;
++  uint16_t olen = 0;
++  uint32_t id = lockstepReplyId;
++  int kind = lockstepReplyDue;
++  lockstepReplyDue = LOCKSTEP_REPLY_NONE;
++
++  d[1] = 'M';
++  d[2] = 'L';
++  memcpy(&d[3], &id, sizeof(id));
++  if (kind == LOCKSTEP_REPLY_STEP) {
++    d[0] = LOCKSTEP_DONE_HDR;
++    for (int i = 0; i < 4; i++) {
++      uint16_t m = getMotorRatio(i);
++      memcpy(&d[7 + 2 * i], &m, sizeof(m));
++    }
++    len = 15;
++  } else {
++    d[0] = LOCKSTEP_EVT_DONE_HDR;
++    len = 7;
++  }
++  if (sitlDevice != NULL && sitlDevice->takeOutput != NULL) {
++    olen = sitlDevice->takeOutput(&d[len + 2], LOCKSTEP_MAX_DEV_OUT);
++  }
++  if (olen > 0 || kind == LOCKSTEP_REPLY_EVT) {
++    memcpy(&d[len], &olen, sizeof(olen));
++    len += 2 + olen;
++  }
++  (void)sendto(fd, d, len, 0, (struct sockaddr *)&remaddr, addrlen);
+ }
+ 
+ void vApplicationIdleHook(void)
+@@ -210,23 +342,13 @@ void vApplicationIdleHook(void)
+     return;
+   }
+ 
+-  if (lockstepDoneDue) {
+-    uint8_t d[15];
+-    uint32_t step = lockstepDoneStep;
+-    lockstepDoneDue = false;
+-    d[0] = LOCKSTEP_DONE_HDR;
+-    d[1] = 'M';
+-    d[2] = 'L';
+-    memcpy(&d[3], &step, sizeof(step));
+-    for (int i = 0; i < 4; i++) {
+-      uint16_t m = getMotorRatio(i);
+-      memcpy(&d[7 + 2 * i], &m, sizeof(m));
+-    }
+-    (void)sendto(fd, d, sizeof(d), 0, (struct sockaddr *)&remaddr, addrlen);
++  if (lockstepReplyDue != LOCKSTEP_REPLY_NONE) {
++    lockstepSendReply();
+   }
+ 
+-  // Block SIGALRM, announce idle, then wait for the next tick atomically
+-  // (sigsuspend), so a tick raised right after the post cannot be lost.
++  // Block SIGALRM, announce idle, then wait for the next tick or interrupt
++  // atomically (sigsuspend), so a signal raised right after the post cannot
++  // be lost.
+   sigemptyset(&alrm);
+   sigaddset(&alrm, SIGALRM);
+   pthread_sigmask(SIG_BLOCK, &alrm, &oldMask);
+diff --git a/src/modules/src/system.c b/src/modules/src/system.c
+index d9e1656..ed73c58 100644
+--- a/src/modules/src/system.c
++++ b/src/modules/src/system.c
+@@ -99,6 +99,12 @@ static StaticSemaphore_t canStartMutexBuffer;
+ /* Private functions */
+ static void systemTask(void *arg);
+ 
++#ifdef CONFIG_PLATFORM_SITL
++#include "sitl_device.h"
++/* Default: no out-of-tree SITL extensions. */
++__attribute__((weak)) void sitlExtInit(void) {}
++#endif
++
+ /* Public functions */
+ void systemLaunch(void)
+ {
+@@ -226,6 +232,9 @@ void systemTask(void *arg)
+   estimator = ESTIMATOR;
+   #endif
+   stabilizerInit(estimator);
++  #ifdef CONFIG_PLATFORM_SITL
++  sitlExtInit();   // Murmur: out-of-tree SITL sources (SITL_EXTRA_DIRS)
++  #endif
+   #ifndef CONFIG_PLATFORM_SITL
+   if (deckGetRequiredLowInterferenceRadioMode() && platformConfigPhysicalLayoutAntennasAreClose())
+   {
+diff --git a/tools/crazyflie-simulation b/tools/crazyflie-simulation
+index 7afd6d2..591eecb 160000
+--- a/tools/crazyflie-simulation
++++ b/tools/crazyflie-simulation
+@@ -1 +1 @@
+-Subproject commit 7afd6d2fc1f763c75ebb668dfe6709ac6418bba7
++Subproject commit 591eecbfaeb447e9938f1e7566cd4dfff1468352
+-- 
+2.34.1
+

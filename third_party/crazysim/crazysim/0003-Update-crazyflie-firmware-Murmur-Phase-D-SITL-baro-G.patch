@@ -1,0 +1,20 @@
+From 1255f34517ec75bab84e2c97de35ecfc5bee6f14 Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 06:37:43 +0000
+Subject: [PATCH 3/3] Update crazyflie-firmware (Murmur Phase D: SITL baro,
+ GNSS-denied crazysim flags)
+
+---
+ crazyflie-firmware | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crazyflie-firmware b/crazyflie-firmware
+index 77f54b3..d034c57 160000
+--- a/crazyflie-firmware
++++ b/crazyflie-firmware
+@@ -1 +1 @@
+-Subproject commit 77f54b336a12be78b91c6914fda51029f4ba06ea
++Subproject commit d034c57915e40b7d102cbdcc272af9720f1eae17
+-- 
+2.34.1
+

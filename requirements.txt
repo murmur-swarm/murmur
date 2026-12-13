@@ -1,0 +1,10 @@
+# Murmur PC-side tooling (logger pipeline, MDS, live viewer, tests).
+# Firmware toolchain (Keil/ARMCC) is separate and not covered here.
+#
+# Install:  pip install -r requirements.txt
+
+pyserial        # UART bridge (BX_test_logger.py / logger.source)
+numpy           # classical MDS solve (logger.mds)
+matplotlib      # live position viewer (logger.live_view)
+pytest          # test suite under tests/
+pytest-cov      # coverage report: pytest --cov=logger

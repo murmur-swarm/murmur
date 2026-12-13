@@ -1,0 +1,12 @@
+{"check": "loss6: ranging ratio rho (measured & reported)", "pass": true, "detail": "firmware 0.8503, Python model 95% band [0.8486, 0.8674] (384 cycles)"}
+{"check": "loss6: delivery ratio to the other copies", "pass": true, "detail": "firmware 0.8105, Python model 95% band [0.8052, 0.8252] (384 cycles)"}
+{"check": "loss6: partial FINALs per block (firmware semantics)", "pass": true, "detail": "firmware 0.2823, expected 0.2640 [0.2433, 0.2846]; Python model 0.2639 (silent responder without beacon)"}
+{"check": "loss6: abandoned blocks per block (firmware semantics)", "pass": true, "detail": "firmware 0.0005, expected 0.0009 [0.0000, 0.0028]; Python model 0.0009 (silent responder without beacon)"}
+{"check": "loss6: partial FINALs per block, Python model with firmware semantics", "pass": true, "detail": "firmware 0.2823, Python (responder_without_beacon) 95% band [0.2462, 0.2858]"}
+{"check": "loss6: abandoned blocks per block, Python model with firmware semantics", "pass": true, "detail": "firmware 0.0005, Python (responder_without_beacon) 95% band [0.0000, 0.0026]"}
+{"check": "noholdover6: ranging ratio rho (measured & reported)", "pass": true, "detail": "firmware 0.5955, Python model 95% band [0.5658, 0.6091] (384 cycles)"}
+{"check": "noholdover6: delivery ratio to the other copies", "pass": true, "detail": "firmware 0.5643, Python model 95% band [0.5400, 0.5785] (384 cycles)"}
+{"check": "noholdover6: partial FINALs per block (firmware semantics)", "pass": true, "detail": "firmware 0.2245, expected 0.2217 [0.2023, 0.2412]; Python model 0.4832 (silent responder without beacon)"}
+{"check": "noholdover6: abandoned blocks per block (firmware semantics)", "pass": true, "detail": "firmware 0.0016, expected 0.0008 [0.0000, 0.0026]; Python model 0.0137 (silent responder without beacon)"}
+{"check": "noholdover6: partial FINALs per block, Python model with firmware semantics", "pass": true, "detail": "firmware 0.2245, Python (responder_without_beacon) 95% band [0.2112, 0.2401]"}
+{"check": "noholdover6: abandoned blocks per block, Python model with firmware semantics", "pass": true, "detail": "firmware 0.0016, Python (responder_without_beacon) 95% band [0.0000, 0.0021]"}

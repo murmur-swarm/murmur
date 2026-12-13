@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant A as Drone A
+    participant B as Drone B
+    participant M as MAC Scheduler
+
+    A->>B: RANGING_REQ
+    B--xA: RANGING_RESP lost or collided
+    A->>A: Timeout
+    A->>M: Report ranging failure
+    M-->>A: Assign recovery slot
+    A->>B: Retry RANGING_REQ
+    B-->>A: RANGING_RESP
+    A->>M: Report success

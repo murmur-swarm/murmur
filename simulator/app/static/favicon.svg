@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title>Murmur favicon</title>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#bg)" />
+  <g fill="none" stroke="#f8fafc" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="20" cy="20" r="5" stroke-width="3" />
+    <circle cx="44" cy="20" r="5" stroke-width="3" />
+    <circle cx="20" cy="44" r="5" stroke-width="3" />
+    <circle cx="44" cy="44" r="5" stroke-width="3" />
+    <path d="M24 20h16M20 24v16M44 24v16M24 44h16" stroke-width="2.8" />
+    <rect x="24" y="24" width="16" height="16" rx="4" fill="#f8fafc" stroke="none" />
+    <path d="M28 36c2.2-1.8 5.8-1.8 8 0" stroke="#1d4ed8" stroke-width="2.4" />
+    <circle cx="32" cy="31" r="1.8" fill="#1d4ed8" stroke="none" />
+  </g>
+</svg>

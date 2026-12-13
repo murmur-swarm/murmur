@@ -1,0 +1,84 @@
+// Centralized DOM element references for the dashboard.
+
+export const form = document.getElementById("run-form");
+export const scenarioSelect = document.getElementById("scenario_name");
+export const spatialDimensionSelect = document.getElementById("spatial_dimension");
+export const algorithmSelect = document.getElementById("control_algorithm");
+export const ekfSelect = document.getElementById("ekf_initialization");
+export const ekfBackendSelect = document.getElementById("ekf_backend");
+export const guidanceBackendSelect = document.getElementById("guidance_backend");
+export const guidanceRuntimeBackendSelect = document.getElementById("guidance_runtime_backend");
+export const allBackendsToggle = document.getElementById("all-backends-toggle");
+export const seedInput = document.getElementById("seed");
+export const evaluationMetricSelect = document.getElementById("evaluation_metric");
+export const rangeBiasProfileSelect = document.getElementById("range_bias_profile");
+export const playbackModeSelect = document.getElementById("playback_mode");
+export const chunkSimulationSecondsLabel = document.getElementById("chunk-simulation-seconds-label");
+export const chunkIterationsLabel = document.getElementById("chunk-iterations-label");
+export const chunkSimulationSecondsInput = document.getElementById("chunk_simulation_seconds");
+export const chunkIterationsInput = document.getElementById("chunk_iterations");
+export const pointErrorToggle = document.getElementById("toggle-point-error");
+export const formationLossToggle = document.getElementById("toggle-formation-loss");
+export const scaleCircleToggle = document.getElementById("toggle-scale-circle");
+export const trailsToggle = document.getElementById("toggle-trails");
+export const desiredStructureToggle = document.getElementById("toggle-desired-structure");
+export const desiredStructureEdgeModeSelect = document.getElementById("desired-structure-edge-mode");
+export const backendPerformanceToggle = document.getElementById("toggle-backend-performance");
+// Backward-compatible alias kept so stale cached modules do not fail to import
+// during refreshes between UI versions.
+export const roleLegendToggle = desiredStructureToggle;
+export const dtInput = document.getElementById("dt");
+export const statusLabel = document.getElementById("status-label");
+export const statusText = document.getElementById("status-text");
+export const meterFill = document.getElementById("meter-fill");
+export const progressMeter = document.getElementById("progress-meter");
+export const errorBox = document.getElementById("error-box");
+// Backward-compatible no-op reference kept so stale cached modules do not fail
+// to import while browsers refresh to the latest bundle.
+export const positionsBox = document.getElementById("positions-box");
+export const plot = document.getElementById("plot");
+export const plotCameraControls = document.getElementById("plot-camera-controls");
+export const resetCameraButton = document.getElementById("reset-camera-button");
+export const cameraPresetButtons = [...document.querySelectorAll("[data-camera-preset]")];
+export const pointErrorStage = document.getElementById("point-error-stage");
+export const pointErrorChart = document.getElementById("point-error-chart");
+export const pointErrorScaleDecreaseButton = document.getElementById("point-error-scale-decrease");
+export const pointErrorScaleIncreaseButton = document.getElementById("point-error-scale-increase");
+export const pointErrorScaleAutoButton = document.getElementById("point-error-scale-auto");
+export const lossStage = document.getElementById("loss-stage");
+export const lossChart = document.getElementById("loss-chart");
+// Backward-compatible placeholder for stale cached modules.
+export const plotLegend = document.getElementById("plot-legend");
+export const runSummary = document.getElementById("run-summary");
+export const timeline = document.getElementById("timeline");
+export const playButton = document.getElementById("play-button");
+export const replayButton = document.getElementById("replay-button");
+export const playbackSpeedSlider = document.getElementById("playback-speed-slider");
+export const playbackSpeedValue = document.getElementById("playback-speed-value");
+export const frameSlider = document.getElementById("frame-slider");
+export const frameReadout = document.getElementById("frame-readout");
+export const startButton = document.getElementById("start-button");
+export const resetButton = document.getElementById("reset-button");
+export const frameValue = document.getElementById("frame-value");
+export const simTimeValue = document.getElementById("sim-time-value");
+export const fpsValue = document.getElementById("fps-value");
+export const computeRateValue = document.getElementById("compute-rate-value");
+export const realtimeFactorValue = document.getElementById("realtime-factor-value");
+export const backendCombinationValue = document.getElementById("backend-combination-value");
+export const ekfCostValue = document.getElementById("ekf-cost-value");
+export const ekfShareValue = document.getElementById("ekf-share-value");
+export const guidanceCostValue = document.getElementById("guidance-cost-value");
+export const guidanceShareValue = document.getElementById("guidance-share-value");
+export const ekfPerformanceStat = document.getElementById("ekf-performance-stat");
+export const guidancePerformanceStat = document.getElementById("guidance-performance-stat");
+export const computeRateStat = document.getElementById("compute-rate-stat");
+export const realtimeFactorStat = document.getElementById("realtime-factor-stat");
+export const presetNameInput = document.getElementById("config-preset-name");
+export const presetSelect = document.getElementById("config-preset-select");
+export const savePresetButton = document.getElementById("save-preset-button");
+export const loadPresetButton = document.getElementById("load-preset-button");
+export const deletePresetButton = document.getElementById("delete-preset-button");
+export const simulatorTab = document.getElementById("simulator-tab");
+export const scenarioEditorTab = document.getElementById("scenario-editor-tab");
+export const simulatorPanel = document.getElementById("simulator-panel");
+export const scenarioEditorPanel = document.getElementById("scenario-editor-panel");

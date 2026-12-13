@@ -1,0 +1,102 @@
+From 769ca85f38c077a162e942005d07db7e7594511b Mon Sep 17 00:00:00 2001
+From: Murmur authors <murmur-authors@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 06:37:05 +0000
+Subject: [PATCH 3/3] crazysim: --no-pose (GNSS-denied, IMU + baro only) and
+ --baro-offset
+
+---
+ simulator_files/mujoco/crazysim.py | 23 ++++++++++++++++++++---
+ 1 file changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/simulator_files/mujoco/crazysim.py b/simulator_files/mujoco/crazysim.py
+index 3ab9de0..3979df6 100644
+--- a/simulator_files/mujoco/crazysim.py
++++ b/simulator_files/mujoco/crazysim.py
+@@ -677,6 +677,8 @@ class DroneAgent:
+                  ground_effect: bool = False,
+                  camera_renderer: CameraRenderer | None = None,
+                  flowdeck: bool = False,
++                 no_pose: bool = False,
++                 baro_offset: float = 0.0,
+                  lockstep: bool = False,
+                  cflib_recorder=None):
+         self.agent_id = agent_id
+@@ -744,6 +746,8 @@ class DroneAgent:
+ 
+         # Flowdeck
+         self._flowdeck = flowdeck
++        self._no_pose = no_pose          # GNSS-denied: no external pose at all
++        self._baro_offset = baro_offset  # site elevation added to the baro altitude
+         self._flow_acc = 0.0
+         self._tof_acc = 0.0
+         self._last_flow_time = 0.0
+@@ -1186,15 +1190,15 @@ class DroneAgent:
+ 
+         self._fw_send(make_imu_packet(acc, gyro))
+ 
+-        # Send pose only when NOT using flowdeck
+-        if not self._flowdeck:
++        # Send pose only when NOT using flowdeck and not GNSS-denied (--no-pose)
++        if not self._flowdeck and not self._no_pose:
+             self._fw_send(make_pose_packet(pos, quat))
+ 
+         baro_period = 1.0 / BARO_RATE_HZ
+         self._baro_acc += self.dt
+         if self._baro_acc >= baro_period:
+             self._baro_acc -= baro_period
+-            alt = pos[2]
++            alt = pos[2] + self._baro_offset
+             if self._noise_model is not None:
+                 alt = self._noise_model.apply_baro_noise(alt)
+             self._fw_send(make_baro_packet(alt))
+@@ -1294,6 +1298,8 @@ class CrazySimMuJoCo:
+                  wind_model: WindModel | None = None,
+                  ground_effect: bool = False,
+                  flowdeck: bool = False,
++                 no_pose: bool = False,
++                 baro_offset: float = 0.0,
+                  downwash: bool = False,
+                  camera_enabled: bool = False,
+                  cam_width: int = 324, cam_height: int = 244,
+@@ -1346,6 +1352,8 @@ class CrazySimMuJoCo:
+         self.num_agents = len(spawn_positions)
+         self._downwash = downwash
+         self._flowdeck = flowdeck
++        self._no_pose = no_pose          # GNSS-denied: no external pose at all
++        self._baro_offset = baro_offset  # site elevation added to the baro altitude
+ 
+         if model_type not in MOTOR_PARAMS:
+             raise ValueError(f'Unknown model_type {model_type!r}. '
+@@ -1409,6 +1417,8 @@ class CrazySimMuJoCo:
+                 ground_effect=ground_effect,
+                 camera_renderer=agent_camera,
+                 flowdeck=flowdeck,
++                no_pose=no_pose,
++                baro_offset=baro_offset,
+                 lockstep=lockstep,
+                 cflib_recorder=self._record_cflib if self._record_file else None,
+             )
+@@ -1705,6 +1715,11 @@ def main():
+                    help='Gust peak deviation [m/s]')
+     p.add_argument('--turbulence', choices=['none', 'light', 'moderate', 'severe'],
+                    default='none', help='Dryden turbulence level')
++    p.add_argument('--no-pose', action='store_true',
++                   help='GNSS-denied: send no external pose (IMU + baro only)')
++    p.add_argument('--baro-offset', type=float, default=0.0,
++                   help='Site elevation [m] added to the baro altitude (the Kalman baro '
++                        'reference needs asl >= 1 m)')
+     p.add_argument('--flowdeck', action='store_true',
+                    help='Simulate flowdeck (TOF + optical flow, disables pose)')
+     p.add_argument('--ground-effect', action='store_true',
+@@ -1812,6 +1827,8 @@ def main():
+         wind_model=wind_model,
+         ground_effect=args.ground_effect,
+         flowdeck=args.flowdeck,
++        no_pose=args.no_pose,
++        baro_offset=args.baro_offset,
+         downwash=args.downwash,
+         camera_enabled=args.camera,
+         cam_width=args.cam_width,
+-- 
+2.34.1
+

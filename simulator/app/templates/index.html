@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='favicon.svg') }}">
+    <script>
+        // Set the theme before first paint to avoid a flash of the wrong theme.
+        (function () {
+            try {
+                var saved = window.localStorage.getItem("dashboard-theme");
+                var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+                document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+            } catch (error) {
+                document.documentElement.dataset.theme = "light";
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles/tokens.css') }}?v=20260716h">
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}?v=20260910b">
+</head>
+<body>
+    <main class="shell">
+        <header class="topbar">
+            <div class="topbar-titles">
+                <p class="eyebrow">Simulator Control Room</p>
+                <h1>Realtime swarm visualization</h1>
+            </div>
+            <div class="topbar-actions">
+                <button type="button" id="theme-toggle" class="secondary-button">Dark</button>
+            </div>
+        </header>
+
+        <nav class="app-tabs" aria-label="Application sections">
+            <button type="button" class="app-tab is-active" id="simulator-tab"
+                    role="tab" aria-selected="true" aria-controls="simulator-panel">Simulator</button>
+            <button type="button" class="app-tab" id="scenario-editor-tab"
+                    role="tab" aria-selected="false" aria-controls="scenario-editor-panel">Scenario Editor</button>
+            <button type="button" class="app-tab" id="monte-carlo-tab"
+                    role="tab" aria-selected="false" aria-controls="monte-carlo-panel">Monte Carlo</button>
+        </nav>
+
+        <section class="workspace app-tab-panel" id="simulator-panel" role="tabpanel"
+                 aria-labelledby="simulator-tab">
+            <section class="viewer-stack">
+                <article class="panel viewer-panel">
+                    <div class="viewer-sticky-controls">
+                        <div class="viewer-head">
+                            <div>
+                                <p class="eyebrow">Live Visualization</p>
+                                <h2>Realtime XY view</h2>
+                            </div>
+                            <div class="viewer-actions">
+                                <button type="submit" form="run-form" id="start-button">Start simulation</button>
+                                <button type="button" id="reset-button" class="secondary-button">Stop</button>
+                            </div>
+                        </div>
+                        <div class="viewer-stats">
+                            <div class="stat-chip">
+                                <span class="stat-label">Frame</span>
+                                <strong id="frame-value">0</strong>
+                            </div>
+                            <div class="stat-chip">
+                                <span class="stat-label">Sim Time</span>
+                                <strong id="sim-time-value">0.000 s</strong>
+                            </div>
+                            <div class="stat-chip">
+                                <span class="stat-label">Stream FPS</span>
+                                <strong id="fps-value">0.0</strong>
+                            </div>
+                            <div id="ekf-performance-stat" class="stat-chip backend-performance-stat" hidden>
+                                <span class="stat-label">EKF Cost</span>
+                                <strong id="ekf-cost-value">—</strong>
+                                <small id="ekf-share-value" class="stat-context">—</small>
+                            </div>
+                            <div id="guidance-performance-stat" class="stat-chip backend-performance-stat" hidden>
+                                <span class="stat-label">Guidance Cost</span>
+                                <strong id="guidance-cost-value">—</strong>
+                                <small id="guidance-share-value" class="stat-context">—</small>
+                            </div>
+                            <div id="compute-rate-stat" class="stat-chip performance-stat-chip backend-performance-stat" hidden>
+                                <span class="stat-label">Compute Rate</span>
+                                <strong id="compute-rate-value">—</strong>
+                                <small id="backend-combination-value" class="stat-context">PY / PY / PY</small>
+                            </div>
+                            <div id="realtime-factor-stat" class="stat-chip backend-performance-stat" hidden>
+                                <span class="stat-label">Realtime Factor</span>
+                                <strong id="realtime-factor-value">—</strong>
+                            </div>
+                        </div>
+                        <div class="options-box viewer-options-box">
+                            <div class="viewer-options-head">
+                                <p class="eyebrow">Options</p>
+                                <span class="viewer-options-note">Display and runtime toggles</span>
+                            </div>
+                            <div class="options-grid viewer-options-grid">
+                                <label class="toggle-option" for="toggle-point-error">
+                                    <input id="toggle-point-error" name="toggle_point_error" type="checkbox">
+                                    <span>Show &amp; compute Point Error</span>
+                                </label>
+                                <label class="toggle-option" for="toggle-formation-loss">
+                                    <input id="toggle-formation-loss" name="toggle_formation_loss" type="checkbox">
+                                    <span>Show Formation Error</span>
+                                </label>
+                                <label class="toggle-option" for="toggle-scale-circle">
+                                    <input id="toggle-scale-circle" name="toggle_scale_circle" type="checkbox">
+                                    <span>Show scale circle</span>
+                                </label>
+                                <div class="toggle-option">
+                                    <label for="toggle-desired-structure">
+                                        <input id="toggle-desired-structure" name="toggle_desired_structure" type="checkbox">
+                                        <span>Show desired structure</span>
+                                    </label>
+                                    <select id="desired-structure-edge-mode" aria-label="Desired structure lines">
+                                        <option value="outline">Outer edges</option>
+                                        <option value="complete">All connections</option>
+                                    </select>
+                                </div>
+                                <label class="toggle-option" for="toggle-trails">
+                                    <input id="toggle-trails" name="toggle_trails" type="checkbox">
+                                    <span>Show trails</span>
+                                </label>
+                                <label class="toggle-option" for="toggle-backend-performance">
+                                    <input id="toggle-backend-performance" name="toggle_backend_performance"
+                                           type="checkbox">
+                                    <span>Show backend performance</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div id="timeline" class="timeline" hidden>
+                            <button type="button" id="play-button">Play</button>
+                            <button type="button" id="replay-button" class="secondary-button">Replay</button>
+                            <label class="timeline-speed" for="playback-speed-slider">
+                                <span>Speed</span>
+                                <input type="range" id="playback-speed-slider" min="0" max="4" value="2" step="1"
+                                       aria-label="Playback speed">
+                            </label>
+                            <span id="playback-speed-value" class="playback-speed-value">x1</span>
+                            <input type="range" id="frame-slider" class="frame-slider" min="0" max="0" value="0" step="1"
+                                   aria-label="Playback frame">
+                            <span id="frame-readout" class="frame-readout">0 / 0</span>
+                        </div>
+                    </div>
+                    <div class="viewer-content-row">
+                        <div class="viewer-stage">
+                            <svg id="plot" viewBox="0 0 720 720" aria-label="Realtime simulator positions plot"></svg>
+                            <div id="plot-camera-controls" class="plot-camera-controls" hidden>
+                                <div class="plot-camera-presets" role="group" aria-label="3D view angles">
+                                    <button type="button" data-camera-preset="xy" class="secondary-button">XY</button>
+                                    <button type="button" data-camera-preset="xz" class="secondary-button">XZ</button>
+                                    <button type="button" data-camera-preset="yz" class="secondary-button">YZ</button>
+                                    <button type="button" data-camera-preset="iso" class="secondary-button">ISO</button>
+                                </div>
+                                <span>Drag to rotate · Shift+drag to pan · Wheel to zoom</span>
+                                <button type="button" id="reset-camera-button" class="secondary-button">Reset camera</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="point-error-stage" class="point-error-stage">
+                        <div class="loss-headline">
+                            <p class="eyebrow">Point Error</p>
+                            <h3>Error by point</h3>
+                            <span class="point-error-statistic">MAE whiskers: ±1σ of |e| over incident links</span>
+                            <div class="point-error-scale-controls" role="group" aria-label="Error-axis scale">
+                                <button type="button" id="point-error-scale-decrease" class="secondary-button" title="Zoom out on error axis">−</button>
+                                <button type="button" id="point-error-scale-increase" class="secondary-button" title="Zoom in on error axis">+</button>
+                                <button type="button" id="point-error-scale-auto" class="secondary-button" title="Restore automatic error-axis scale">Auto</button>
+                            </div>
+                            <label class="point-error-color-option" for="toggle-point-error-colors">
+                                <input id="toggle-point-error-colors" type="checkbox">
+                                <span>Distinct bar colors</span>
+                            </label>
+                        </div>
+                        <svg id="point-error-chart" viewBox="0 0 720 240" aria-label="Per-point error histogram"></svg>
+                    </div>
+                    <div id="loss-stage" class="loss-stage" hidden>
+                        <div class="loss-headline">
+                            <p class="eyebrow">Formation Error</p>
+                            <h3>Selected metric vs frame</h3>
+                        </div>
+                        <svg id="loss-chart" viewBox="0 0 720 240" aria-label="Formation error over frames"></svg>
+                    </div>
+                    <div id="plot-legend" class="plot-legend" hidden aria-hidden="true"></div>
+                </article>
+            </section>
+
+            <aside class="panel side-panel">
+                <div class="status-head">
+                    <div>
+                        <p class="eyebrow">Run Status</p>
+                        <h2 id="status-label" aria-live="polite">Idle</h2>
+                    </div>
+                </div>
+                <div class="meter" id="progress-meter" role="progressbar" aria-label="Run progress"
+                     aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="meter-fill"></div>
+                </div>
+                <p id="status-text" aria-live="polite">Submit a run to see live iteration updates, progress, and results here.</p>
+                <div id="run-summary" class="run-summary" hidden></div>
+                <pre id="error-box" class="error" role="alert" hidden></pre>
+
+                <form id="run-form" class="controls-grid">
+                    <p class="eyebrow section-eyebrow">Run Configuration</p>
+                    <label>
+                        <span>Scenario preset</span>
+                        <select id="scenario_name" name="scenario_name" required></select>
+                    </label>
+                    <label>
+                        <span>Control algorithm</span>
+                        <select id="control_algorithm" name="control_algorithm"></select>
+                    </label>
+                    <label>
+                        <span>EKF initialization</span>
+                        <select id="ekf_initialization" name="ekf_initialization"></select>
+                    </label>
+                    <fieldset class="backend-group">
+                        <legend>
+                            <span class="backend-legend-content">
+                                <span>Backends</span>
+                                <button type="button" id="all-backends-toggle"
+                                        class="secondary-button backend-toggle-button" disabled>Set all to C</button>
+                            </span>
+                        </legend>
+                        <div class="backend-fields">
+                            <label>
+                                <span>EKF</span>
+                                <select id="ekf_backend" name="ekf_backend"
+                                        aria-label="EKF backend"></select>
+                            </label>
+                            <label>
+                                <span>Guidance</span>
+                                <select id="guidance_backend" name="guidance_backend"
+                                        aria-label="Guidance backend"></select>
+                            </label>
+                            <label>
+                                <span>Runtime</span>
+                                <select id="guidance_runtime_backend" name="guidance_runtime_backend"
+                                        aria-label="Guidance runtime backend"></select>
+                            </label>
+                        </div>
+                    </fieldset>
+                    <label>
+                        <span>Evaluation metric</span>
+                        <select id="evaluation_metric" name="evaluation_metric"></select>
+                    </label>
+                    <label>
+                        <span>Spatial dimension</span>
+                        <select id="spatial_dimension" name="spatial_dimension" aria-label="Spatial dimension"></select>
+                    </label>
+                    <div class="field-grid">
+                        <label>
+                            <span>Seed</span>
+                            <input id="seed" name="seed" type="number" placeholder="Random"
+                                   title="Leave blank for a new random seed on each run; edit an auto-generated value to reuse it.">
+                        </label>
+                        <label>
+                            <span>Max iterations</span>
+                            <input id="max_iterations" name="max_iterations" type="number" placeholder="5000">
+                        </label>
+                        <label>
+                            <span>Scale (m)</span>
+                            <input id="structure_scale" name="structure_scale" type="number" step="0.1" placeholder="12">
+                        </label>
+                        <label>
+                            <span>dt (s)</span>
+                            <input id="dt" name="dt" type="number" step="0.001" placeholder="0.01">
+                        </label>
+                    </div>
+
+                    <details class="advanced">
+                        <summary>Advanced parameters</summary>
+                        <div class="field-grid">
+                            <label>
+                                <span>Translation X (m)</span>
+                                <input id="structure_translation_x" type="number" step="0.1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Translation Y (m)</span>
+                                <input id="structure_translation_y" type="number" step="0.1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Translation Z (m)</span>
+                                <input id="structure_translation_z" type="number" step="0.1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Roll (deg)</span>
+                                <input id="structure_rotation_roll" type="number" step="1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Pitch (deg)</span>
+                                <input id="structure_rotation_pitch" type="number" step="1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Yaw (deg)</span>
+                                <input id="structure_rotation_yaw" type="number" step="1" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Uniform half-range (m)</span>
+                                <input id="uniform_half_range" name="uniform_half_range" type="number" step="0.1" placeholder="12">
+                            </label>
+                            <label>
+                                <span>Loss chart reference (visualization only)</span>
+                                <input id="loss_threshold" name="loss_threshold" type="number" step="0.01" placeholder="0.25"
+                                       title="Reference line for the evaluation chart only; it does not stop the simulation.">
+                            </label>
+                            <label>
+                                <span>Speed coef</span>
+                                <input id="speed_coef" name="speed_coef" type="number" step="0.01" placeholder="0.05">
+                            </label>
+                            <label>
+                                <span>Relative-altitude weight</span>
+                                <input id="relative_altitude_weight" name="relative_altitude_weight"
+                                       type="number" step="0.1" min="0" placeholder="1">
+                            </label>
+                            <label>
+                                <span>Max speed (m/s)</span>
+                                <input id="max_speed" name="max_speed" type="number" step="0.1" placeholder="20">
+                            </label>
+                            <label>
+                                <span>Max acceleration (m/s²)</span>
+                                <input id="max_acceleration" name="max_acceleration" type="number" step="0.1" placeholder="50">
+                            </label>
+                            <label>
+                                <span>Acceleration lag tau (s)</span>
+                                <input id="acceleration_lag_tau" name="acceleration_lag_tau" type="number" step="0.001" placeholder="0.05">
+                            </label>
+                            <label>
+                                <span>Guidance velocity noise std (m/s)</span>
+                                <input id="guidance_velocity_noise_std" name="guidance_velocity_noise_std" type="number" step="0.001" placeholder="0.05">
+                            </label>
+                            <label>
+                                <span>Reconnect warm-up (s)</span>
+                                <input id="reconnect_filter_warmup_s" name="reconnect_filter_warmup_s" type="number" step="0.1" min="0" placeholder="2.5">
+                            </label>
+                            <label>
+                                <span>Reconnect initial weight</span>
+                                <input id="reconnect_ramp_initial_weight" name="reconnect_ramp_initial_weight" type="number" step="0.001" min="0.001" max="1" placeholder="0.1">
+                            </label>
+                            <label>
+                                <span>Reconnect ramp duration (s)</span>
+                                <input id="reconnect_ramp_duration_s" name="reconnect_ramp_duration_s" type="number" step="0.001" min="0.001" placeholder="1">
+                            </label>
+                            <label>
+                                <span>Distance noise std (m)</span>
+                                <input id="distance_noise_std" name="distance_noise_std" type="number" step="0.001" placeholder="0.1">
+                            </label>
+                            <label>
+                                <span>Per-point distance bias std (m)</span>
+                                <input id="distance_bias_std" name="distance_bias_std" type="number" step="0.001" min="0" placeholder="0">
+                            </label>
+                            <label>
+                                <span>Dynamic range bias profile</span>
+                                <select id="range_bias_profile" name="range_bias_profile"></select>
+                            </label>
+                            <label>
+                                <span>Acceleration noise std (m/s²)</span>
+                                <input id="acceleration_noise_std" name="acceleration_noise_std" type="number" step="0.001" placeholder="0.05">
+                            </label>
+                            <label>
+                                <span>Process acceleration std (m/s²)</span>
+                                <input id="process_acceleration_std" name="process_acceleration_std" type="number" step="0.001" placeholder="0.35">
+                            </label>
+                            <label>
+                                <span>Barometer noise std (m)</span>
+                                <input id="barometer_noise_std" name="barometer_noise_std" type="number" step="0.001" placeholder="0.08">
+                            </label>
+                            <label>
+                                <span>Control rate (Hz)</span>
+                                <input id="control_update_rate_hz" name="control_update_rate_hz" type="number" step="0.1" placeholder="100">
+                            </label>
+                            <label>
+                                <span>Distance rate (Hz)</span>
+                                <input id="distance_update_rate_hz" name="distance_update_rate_hz" type="number" step="0.1" placeholder="10">
+                            </label>
+                            <label>
+                                <span>Acceleration rate (Hz)</span>
+                                <input id="acceleration_update_rate_hz" name="acceleration_update_rate_hz" type="number" step="0.1" placeholder="100">
+                            </label>
+                            <label>
+                                <span>Barometer rate (Hz)</span>
+                                <input id="barometer_update_rate_hz" name="barometer_update_rate_hz" type="number" step="0.1" placeholder="25">
+                            </label>
+                        </div>
+                    </details>
+                </form>
+
+                <div class="playback-box">
+                    <p class="eyebrow">Playback</p>
+                    <div class="playback-grid">
+                        <label>
+                            <span>Playback mode</span>
+                            <select id="playback_mode" name="playback_mode"></select>
+                        </label>
+                        <label id="chunk-simulation-seconds-label">
+                            <span>Chunk sim seconds</span>
+                            <input id="chunk_simulation_seconds" name="chunk_simulation_seconds" type="number" step="0.1" placeholder="2.0">
+                        </label>
+                        <label id="chunk-iterations-label">
+                            <span>Chunk iterations</span>
+                            <input id="chunk_iterations" name="chunk_iterations" type="number" placeholder="200">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="preset-box">
+                    <p class="eyebrow">Config Presets</p>
+                    <label>
+                        <span>Preset name</span>
+                        <input id="config-preset-name" name="config_preset_name" type="text" placeholder="fast-run">
+                    </label>
+                    <label>
+                        <span>Saved presets</span>
+                        <select id="config-preset-select" name="config_preset_select"></select>
+                    </label>
+                    <div class="actions preset-actions">
+                        <button type="button" id="load-preset-button" class="secondary-button">Load preset</button>
+                        <button type="button" id="save-preset-button" class="secondary-button">Save preset</button>
+                        <button type="button" id="delete-preset-button" class="secondary-button danger-button">Delete preset</button>
+                    </div>
+                </div>
+            </aside>
+        </section>
+
+        <section class="monte-carlo app-tab-panel" id="monte-carlo-panel" role="tabpanel"
+                 aria-labelledby="monte-carlo-tab" hidden>
+            <div class="monte-carlo-grid">
+                <form id="monte-carlo-form" class="panel controls-grid">
+                    <div class="status-head">
+                        <div>
+                            <p class="eyebrow">Headless Batch</p>
+                            <h2>Monte Carlo configuration</h2>
+                        </div>
+                    </div>
+                    <label>
+                        <span>Scenario preset</span>
+                        <select id="mc-scenario-name" data-field="scenario_name" required></select>
+                    </label>
+                    <div class="field-grid">
+                        <label>
+                            <span>Number of runs</span>
+                            <input id="mc-run-count" data-field="run_count" type="number" min="1" max="10000" value="100" required>
+                        </label>
+                        <label>
+                            <span>Base seed</span>
+                            <input id="mc-base-seed" data-field="base_seed" type="number" min="0" placeholder="Random">
+                        </label>
+                        <label>
+                            <span>Execution mode</span>
+                            <select id="mc-execution-mode" data-field="execution_mode">
+                                <option value="parallel">Parallel (automatic)</option>
+                                <option value="sequential">Sequential (background-friendly)</option>
+                            </select>
+                        </label>
+                        <label>
+                            <span>Maximum workers</span>
+                            <input id="mc-worker-count" data-field="worker_count" type="number" min="1" max="10000" placeholder="Available CPUs">
+                        </label>
+                        <label>
+                            <span>Max iterations</span>
+                            <input data-field="max_iterations" type="number" min="1" max="1000000" placeholder="30000">
+                        </label>
+                        <label>
+                            <span>dt (s)</span>
+                            <input data-field="dt" type="number" step="0.001" min="0" placeholder="0.01">
+                        </label>
+                    </div>
+                    <label>
+                        <span>Control algorithm</span>
+                        <select id="mc-control-algorithm" data-field="control_algorithm"></select>
+                    </label>
+                    <label>
+                        <span>Spatial dimension</span>
+                        <select id="mc-spatial-dimension" data-field="spatial_dimension"></select>
+                    </label>
+                    <label>
+                        <span>EKF initialization</span>
+                        <select id="mc-ekf-initialization" data-field="ekf_initialization"></select>
+                    </label>
+                    <fieldset class="backend-group">
+                        <legend>
+                            <span class="backend-legend-content">
+                                <span>Backends</span>
+                                <button type="button" id="mc-all-backends-toggle"
+                                        class="secondary-button backend-toggle-button" disabled>Set all to C</button>
+                            </span>
+                        </legend>
+                        <div class="backend-fields">
+                            <label>
+                                <span>EKF</span>
+                                <select id="mc-ekf-backend" data-field="ekf_backend"></select>
+                            </label>
+                            <label>
+                                <span>Guidance</span>
+                                <select id="mc-guidance-backend" data-field="guidance_backend"></select>
+                            </label>
+                            <label>
+                                <span>Runtime</span>
+                                <select id="mc-guidance-runtime-backend" data-field="guidance_runtime_backend"></select>
+                            </label>
+                        </div>
+                    </fieldset>
+                    <label>
+                        <span>Evaluation metric</span>
+                        <select id="mc-evaluation-metric" data-field="evaluation_metric"></select>
+                    </label>
+                    <details class="advanced">
+                        <summary>Advanced parameters</summary>
+                        <div class="field-grid">
+                            <label><span>Scale (m)</span><input data-field="structure_scale" type="number" step="0.1" min="0"></label>
+                            <label><span>Uniform half-range (m)</span><input data-field="uniform_half_range" type="number" step="0.1" min="0"></label>
+                            <label><span>Control rate (Hz)</span><input data-field="control_update_rate_hz" type="number" step="0.1" min="0"></label>
+                            <label><span>Loss reference</span><input data-field="loss_threshold" type="number" step="0.01" min="0"></label>
+                            <label><span>Speed coef</span><input data-field="speed_coef" type="number" step="0.01" min="0"></label>
+                            <label><span>Relative-altitude weight</span><input data-field="relative_altitude_weight" type="number" step="0.1" min="0"></label>
+                            <label><span>Max speed (m/s)</span><input data-field="max_speed" type="number" step="0.1" min="0"></label>
+                            <label><span>Max acceleration (m/s²)</span><input data-field="max_acceleration" type="number" step="0.1" min="0"></label>
+                            <label><span>Acceleration lag tau (s)</span><input data-field="acceleration_lag_tau" type="number" step="0.001" min="0"></label>
+                            <label><span>Guidance velocity noise std</span><input data-field="guidance_velocity_noise_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Reconnect warm-up (s)</span><input data-field="reconnect_filter_warmup_s" type="number" step="0.1" min="0"></label>
+                            <label><span>Reconnect initial weight</span><input data-field="reconnect_ramp_initial_weight" type="number" step="0.001" min="0.001" max="1"></label>
+                            <label><span>Reconnect ramp duration (s)</span><input data-field="reconnect_ramp_duration_s" type="number" step="0.001" min="0.001"></label>
+                            <label><span>Distance noise std</span><input data-field="distance_noise_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Per-point distance bias std (m)</span><input data-field="distance_bias_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Dynamic range bias profile</span><select id="mc-range-bias-profile" data-field="range_bias_profile"></select></label>
+                            <label><span>Acceleration noise std</span><input data-field="acceleration_noise_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Process acceleration std</span><input data-field="process_acceleration_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Barometer noise std</span><input data-field="barometer_noise_std" type="number" step="0.001" min="0"></label>
+                            <label><span>Distance rate (Hz)</span><input data-field="distance_update_rate_hz" type="number" step="0.1" min="0"></label>
+                            <label><span>Acceleration rate (Hz)</span><input data-field="acceleration_update_rate_hz" type="number" step="0.1" min="0"></label>
+                            <label><span>Barometer rate (Hz)</span><input data-field="barometer_update_rate_hz" type="number" step="0.1" min="0"></label>
+                        </div>
+                    </details>
+                    <div class="actions">
+                        <button type="submit" id="mc-start-button">Start batch</button>
+                        <button type="button" id="mc-cancel-button" class="secondary-button danger-button" disabled>Cancel</button>
+                    </div>
+                </form>
+
+                <section class="panel monte-carlo-results">
+                    <div class="status-head">
+                        <div>
+                            <p class="eyebrow">Batch Status</p>
+                            <h2 id="mc-status-label" aria-live="polite">Idle</h2>
+                        </div>
+                        <span id="mc-elapsed">0.0 s</span>
+                    </div>
+                    <div class="meter" id="mc-progress-meter" role="progressbar"
+                         aria-label="Monte Carlo batch progress" aria-valuemin="0"
+                         aria-valuemax="100" aria-valuenow="0">
+                        <div id="mc-meter-fill"></div>
+                    </div>
+                    <p id="mc-progress-text">Configure and start a headless batch.</p>
+                    <div class="monte-carlo-counts">
+                        <span>Completed <strong id="mc-completed-count">0</strong></span>
+                        <span>Failed <strong id="mc-failed-count">0</strong></span>
+                        <span>Workers <strong id="mc-worker-status">0/0</strong></span>
+                        <span>Seed <strong id="mc-current-seed">—</strong></span>
+                    </div>
+                    <pre id="mc-error" class="error" hidden></pre>
+                    <div id="mc-summary" class="run-summary" hidden></div>
+                    <div class="actions">
+                        <a id="mc-download-csv" class="button-link" hidden>Download CSV</a>
+                        <button type="button" id="mc-download-json" class="secondary-button" hidden>Download JSON</button>
+                    </div>
+                    <div class="monte-carlo-table-wrap">
+                        <table class="monte-carlo-table">
+                            <thead>
+                                <tr><th>Run</th><th>Seed</th><th>Status</th><th>Final metric</th><th>Minimum metric</th><th>Altitude RMSE</th><th>Time</th></tr>
+                            </thead>
+                            <tbody id="mc-results-body"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+        </section>
+
+        <section class="scenario-editor app-tab-panel" id="scenario-editor-panel" role="tabpanel"
+                 aria-labelledby="scenario-editor-tab" hidden>
+            <div class="scenario-editor-toolbar panel">
+                <div>
+                    <p class="eyebrow">Scenario Builder</p>
+                    <h2>Create or clone a scenario</h2>
+                    <p class="editor-help">Build point plans and any number of iteration-based transitions.</p>
+                </div>
+                <div class="editor-toolbar-actions">
+                    <button type="button" id="new-scenario-button">New scenario</button>
+                    <label>
+                        <span>Clone existing</span>
+                        <select id="clone-scenario-select"></select>
+                    </label>
+                    <button type="button" id="clone-scenario-button" class="secondary-button">Clone</button>
+                    <button type="button" id="delete-scenario-button"
+                            class="secondary-button danger-button" disabled>Delete selected</button>
+                </div>
+            </div>
+            <div id="scenario-editor-message" class="editor-message" role="status" hidden></div>
+            <form id="scenario-editor-form" novalidate>
+                <div id="scenario-editor-fields"></div>
+                <section class="panel scenario-save-panel">
+                    <div>
+                        <p class="eyebrow">Save As</p>
+                        <h2>Save scenario</h2>
+                        <p class="editor-help">User-created scenarios can be overwritten after confirmation.</p>
+                    </div>
+                    <label>
+                        <span>Scenario name</span>
+                        <input id="scenario-save-name" type="text" maxlength="64"
+                               pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" required
+                               placeholder="my_scenario">
+                    </label>
+                    <label>
+                        <span>Storage</span>
+                        <select id="scenario-storage-scope">
+                            <option value="local">Local (ignored by Git)</option>
+                            <option value="project">Project (trackable by Git)</option>
+                        </select>
+                    </label>
+                    <button type="submit" id="save-scenario-button">Save as new scenario</button>
+                </section>
+            </form>
+
+            <dialog id="overwrite-scenario-dialog" class="confirmation-dialog"
+                    aria-labelledby="overwrite-dialog-title"
+                    aria-describedby="overwrite-dialog-description">
+                <div class="confirmation-dialog-content">
+                    <p class="eyebrow">Confirm overwrite</p>
+                    <h2 id="overwrite-dialog-title">Are you sure you want to overwrite?</h2>
+                    <p id="overwrite-dialog-description"></p>
+                    <div class="confirmation-dialog-actions">
+                        <button type="button" id="cancel-overwrite-button"
+                                class="secondary-button">Cancel</button>
+                        <button type="button" id="confirm-overwrite-button"
+                                class="danger-button">Overwrite</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <dialog id="delete-scenario-dialog" class="confirmation-dialog"
+                    aria-labelledby="delete-dialog-title"
+                    aria-describedby="delete-dialog-description">
+                <div class="confirmation-dialog-content">
+                    <p class="eyebrow">Confirm deletion</p>
+                    <h2 id="delete-dialog-title">Are you sure you want to delete?</h2>
+                    <p id="delete-dialog-description"></p>
+                    <div class="confirmation-dialog-actions">
+                        <button type="button" id="cancel-delete-button"
+                                class="secondary-button">Cancel</button>
+                        <button type="button" id="confirm-delete-button"
+                                class="danger-button">Delete</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <dialog id="scenario-save-error-dialog" class="error-dialog"
+                    role="alertdialog" aria-live="assertive"
+                    aria-labelledby="save-error-dialog-title"
+                    aria-describedby="save-error-dialog-description">
+                <div class="error-dialog-content">
+                    <span class="error-dialog-icon" aria-hidden="true">!</span>
+                    <div class="error-dialog-copy">
+                        <p class="eyebrow" id="operation-error-eyebrow">Save error</p>
+                        <h2 id="save-error-dialog-title">Unable to save scenario</h2>
+                        <p id="save-error-dialog-description"></p>
+                    </div>
+                    <div class="error-dialog-actions">
+                        <button type="button" id="acknowledge-save-error-button">OK</button>
+                    </div>
+                </div>
+            </dialog>
+        </section>
+    </main>
+
+    <div id="scenario-success-toast" class="success-toast" role="status"
+         aria-live="polite" aria-atomic="true" hidden>
+        <span class="success-toast-icon" aria-hidden="true">✓</span>
+        <span id="scenario-success-toast-text"></span>
+    </div>
+
+    <script type="module" src="{{ url_for('static', path='js/main.js') }}?v=20260911a"></script>
+</body>
+</html>
