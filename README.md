@@ -22,8 +22,11 @@ motion of each drone (the "murmur") keeps the formation's rotation observable.
 | `logger/`, `scripts/`, `uart_protocol/` | PC tooling of the test platform, build helpers |
 | `tests/`, `simulator/tests/` | Test suites (run in CI) |
 
-The SRv2 and IEEE 802.15.4z baselines of the paper live in a separate repository
-(`srv-baseline`), because SRv2's firmware is GPL-3.0 licensed.
+The SRv2 and IEEE 802.15.4z baselines of the paper live in a separate repository,
+https://github.com/murmur-swarm/srv-baseline, because SRv2's firmware is GPL-3.0 licensed.
+
+Interactive 3-D replays of fourteen representative runs (supplement, Section S8):
+https://murmur-swarm.github.io/murmur/simulations/ (files in `docs/simulations/`).
 
 ## Python simulator
 

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murmur — visual simulations</title>
+<style>
+  :root { --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3;
+          --muted: #8b949e; --accent: #58a6ff; --good: #3fb950; }
+  body { background: var(--bg); color: var(--text); margin: 0;
+         font: 14px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 6px; } h2 { font-size: 16px; margin: 28px 0 4px; }
+  p { color: var(--muted); margin: 6px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .card:hover { border-color: var(--accent); }
+  .card a { color: var(--text); font-weight: 600; text-decoration: none; font-size: 15px; }
+  .card a::before { content: attr(data-id); color: var(--accent); margin-right: 8px; }
+  .card a:hover { color: var(--accent); }
+  .desc { color: var(--text); opacity: .85; }
+  .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: auto; }
+  .ok { color: var(--good); }
+  code { color: var(--text); }
+</style></head><body><main>
+<h1>Murmur — visual simulations</h1>
+<p>Interactive 3-D replays of GNSS-denied drone formations that localize each other with UWB
+ranging only. Each page narrates its run in a caption box; drag to rotate, wheel to zoom,
+space to play. Pages are self-contained and work offline.</p>
+<h2>Drone simulator — CrazySim with the real Crazyflie firmware</h2>
+<p>Every drone runs the Crazyflie firmware with Murmur's UWB deck driver and swarm application in
+MuJoCo physics, with IMU, barometer and simulated UWB only. The drones take off from the ground.</p>
+<div class="grid"><div class="card"><a data-id="C1" href="c1_crazysim_n6_hold.html">Take-off and hold: 6 Crazyflies, 3-m ring</a>
+<div class="desc">Six simulated Crazyflies take off from the ground and form a 3-m hexagon, GNSS-denied.</div>
+<div class="stats">N = 6 · 59 s · formation error, last 20 %: median
+<span class="ok">2.0 cm</span> · closest approach 1.59 m · contacts 0</div></div>
+<div class="card"><a data-id="C2" href="c2_crazysim_n10_swap.html">Swap places: 10 Crazyflies</a>
+<div class="desc">Ten simulated Crazyflies hold a 3-m ring; at 30 s neighbours 1 and 2 exchange places.</div>
+<div class="stats">N = 10 · 99 s · formation error, last 20 %: median
+<span class="ok">2.2 cm</span> · closest approach 0.33 m · contacts 0</div></div>
+<div class="card"><a data-id="C3" href="c3_crazysim_n12_shrink.html">Shrink: 12 Crazyflies, 3 m to 1.5 m</a>
+<div class="desc">Twelve simulated Crazyflies hold a ring and shrink it to half its size at 30 s.</div>
+<div class="stats">N = 12 · 99 s · formation error, last 20 %: median
+<span class="ok">2.3 cm</span> · closest approach 1.09 m · contacts 0</div></div>
+<div class="card"><a data-id="C4" href="c4_crazysim_layers6_shrink.html">3-D: 6 Crazyflies in two layers</a>
+<div class="desc">Six simulated Crazyflies form a two-layer 3-D formation and shrink it at 40 s.</div>
+<div class="stats">N = 6 · 69 s · formation error, last 20 %: median
+<span class="ok">4.6 cm</span> · closest approach 1.66 m · contacts 0</div></div></div>
+<h2>Follow the leader — one drone with GNSS steers the swarm</h2>
+<p>Python simulator, paper preset. Drone 1 alone has GNSS and flies a path; the others follow using
+UWB and IMU only. The third run is the control without a leader.</p>
+<div class="grid"><div class="card"><a data-id="L1" href="l1_leader_ring6_1mps.html">Follow the leader: 6 drones, leader at 1 m/s</a>
+<div class="desc">Drone 1 has GNSS and flies a 20-m leg, a 90-degree turn and another 20-m leg at 1 m/s; the other five follow with UWB and IMU only and keep the ring.</div>
+<div class="stats">N = 6 · 121 s · formation error, last 20 %: median
+<span class="">5.6 cm</span> · closest approach 2.62 m · contacts 0</div></div>
+<div class="card"><a data-id="L2" href="l2_leader_ring10_0p5mps.html">Follow the leader: 10 drones, leader at 0.5 m/s</a>
+<div class="desc">A ten-drone ring follows the GNSS leader along the same path at 0.5 m/s.</div>
+<div class="stats">N = 10 · 170 s · formation error, last 20 %: median
+<span class="">6.1 cm</span> · closest approach 2.62 m · contacts 0</div></div>
+<div class="card"><a data-id="L3" href="l3_no_leader_ring6_drift.html">No leader: the formation drifts</a>
+<div class="desc">The control case: six drones hold a ring with no GNSS at all. The shape is held to centimetres, but the whole formation drifts away from where it started.</div>
+<div class="stats">N = 6 · 121 s · formation error, last 20 %: median
+<span class="ok">3.5 cm</span> · closest approach 2.73 m · contacts 0</div></div></div>
+<h2>Python simulator — the study's main campaign model</h2>
+<p>Paper preset: firmware timing, physical UWB link model, IMU in reports, 0.5 % frame loss unless
+stated. The simulator models relative motion; heights above the ground are for display.</p>
+<div class="grid"><div class="card"><a data-id="P1" href="p1_ring6_hold.html">Converge and hold: 6 drones, 3-m ring</a>
+<div class="desc">Six drones start from a perturbed ring and converge to the target shape using UWB ranges and shared IMU data only. Drone 1's estimate is shown.</div>
+<div class="stats">N = 6 · 60 s · formation error, last 20 %: median
+<span class="ok">3.4 cm</span> · closest approach 2.73 m · contacts 0</div></div>
+<div class="card"><a data-id="P2" href="p2_ring10_swap.html">Swap places: 10 drones, 3-m ring</a>
+<div class="desc">Ten drones hold a ring; at 20 s drones 1 and 6 exchange places across the formation while collision avoidance keeps the pairs apart.</div>
+<div class="stats">N = 10 · 100 s · formation error, last 20 %: median
+<span class="ok">4.7 cm</span> · closest approach 0.49 m · contacts 0</div></div>
+<div class="card"><a data-id="P3" href="p3_ring12_shrink.html">Shrink: 12 drones, ring from 3 m to 1.5 m</a>
+<div class="desc">Twelve drones (the largest swarm in the study) hold a ring; at 20 s the target shrinks to half its size.</div>
+<div class="stats">N = 12 · 100 s · formation error, last 20 %: median
+<span class="ok">4.6 cm</span> · closest approach 1.22 m · contacts 0</div></div>
+<div class="card"><a data-id="P4" href="p4_layers8_shrink.html">3-D formation: 8 drones in two layers, shrink</a>
+<div class="desc">A three-dimensional formation of two staggered layers converges and, at 30 s, shrinks to half its size. Drone 1's estimate is shown.</div>
+<div class="stats">N = 8 · 80 s · formation error, last 20 %: median
+<span class="ok">3.2 cm</span> · closest approach 1.17 m · contacts 0</div></div>
+<div class="card"><a data-id="P5" href="p5_ring6_loss10.html">Lossy radio: 6 drones, 10 % of UWB frames lost</a>
+<div class="desc">The convergence scenario with one UWB frame in ten lost at random. The success ratio in the panel counts the rangings that completed.</div>
+<div class="stats">N = 6 · 60 s · formation error, last 20 %: median
+<span class="">7.9 cm</span> · closest approach 2.60 m · contacts 0</div></div>
+<div class="card"><a data-id="P6" href="p6_ring8_dropout.html">Member drop-out: drone 3's radio goes silent</a>
+<div class="desc">Eight drones hold a ring; at 30 s drone 3 stops transmitting and flies on blind. The others remove it from their filters after a 1-s timeout and keep their formation.</div>
+<div class="stats">N = 8 · 90 s · formation error, last 20 %: median
+<span class="ok">4.4 cm</span> · closest approach 2.63 m · contacts 0</div></div>
+<div class="card"><a data-id="P7" href="p7_ring6_swap_1p2m.html">Tight swap: 6 drones at 1.2 m</a>
+<div class="desc">A swap in a tight 1.2-m ring, where the crossing drones must pass inside the safety distance of their neighbours. Drone bodies are drawn to scale.</div>
+<div class="stats">N = 6 · 60 s · formation error, last 20 %: median
+<span class="ok">2.9 cm</span> · closest approach 0.36 m · contacts 0</div></div></div>
+<p style="margin-top:24px">Single runs (seed 1) chosen to show each behaviour; the statistics over
+many seeds are in the paper. Regenerate with <code>python scripts/make_visual_simulations.py</code>.</p>
+</main></body></html>
