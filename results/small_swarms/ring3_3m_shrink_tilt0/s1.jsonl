@@ -1,0 +1,1 @@
+{"failure": "LinAlgError: SVD did not converge", "tag": "ring3_3m_shrink_tilt0", "structure": "ring:3", "scenario": "shrink", "seed": 1, "duration_s": 140.0, "spacing_m": 3.0, "preset": "paper", "overrides": {"true_tilt_deg": 0.0}, "wall_s": 31.2}

@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murmur — UWB drone formation replay</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3;
+    --muted: #8b949e; --accent: #58a6ff; --bad: #f85149; --warn: #d29922;
+    --good: #3fb950; --ground: #1b222c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); overflow: hidden;
+         font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }
+  #stage { position: fixed; inset: 0 0 92px 0; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab;
+           touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  .box { position: fixed; background: color-mix(in srgb, var(--panel) 92%, transparent);
+         border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  #hud { top: 12px; left: 12px; min-width: 260px; max-width: 340px; }
+  #hud h1 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  #hud .sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  #hud table { border-collapse: collapse; width: 100%; }
+  #hud td { padding: 1px 0; font-variant-numeric: tabular-nums; }
+  #hud td:last-child { text-align: right; direction: ltr; }
+  #spark { width: 100%; height: 54px; display: block; margin-top: 8px; cursor: pointer; }
+  #sparkcap { color: var(--muted); font-size: 11px; }
+  .bad { color: var(--bad); font-weight: 600; } .ok { color: var(--good); } .warn { color: var(--warn); }
+  #legend { top: 12px; right: 12px; font-size: 12px; max-width: 300px; }
+  #legend div { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  #legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  #legend .muted { color: var(--muted); display: block; }
+  #help { bottom: 104px; left: 12px; font-size: 12px; color: var(--muted); }
+  #story { bottom: 104px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100% - 24px));
+           border-left: 3px solid var(--accent); font-size: 13.5px; line-height: 1.45; }
+  #story .st-h { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+                 margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+  #story:empty { display: none; }
+  #bar { position: fixed; inset: auto 0 0 0; min-height: 92px; background: var(--panel);
+         border-top: 1px solid var(--line); padding: 10px 14px;
+         display: grid; grid-template-rows: auto auto; gap: 8px; }
+  #row1 { display: flex; align-items: center; gap: 10px; direction: ltr; }
+  #row2 { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+  #seekwrap { flex: 1; position: relative; display: flex; align-items: center; }
+  #seek { width: 100%; accent-color: var(--accent); }
+  .evmark { position: absolute; top: -9px; transform: translateX(-50%); font-size: 10px;
+            color: var(--warn); pointer-events: none; white-space: nowrap; }
+  #clock { font-variant-numeric: tabular-nums; min-width: 92px; text-align: center; }
+  button, select { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  #play { min-width: 64px; }
+  label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  @media (max-width: 700px) {
+    #legend, #help { display: none; }
+    #hud { min-width: 0; max-width: calc(100% - 24px); font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+
+<div id="hud" class="box">
+  <h1 id="h1">Murmur — UWB relative localization, 3-D replay</h1>
+  <div class="sub" id="runname"></div>
+  <table>
+    <tr><td>Time</td><td id="h-t"></td></tr>
+    <tr><td>Phase</td><td id="h-ev"></td></tr>
+    <tr><td>Formation error (RMS)</td><td id="h-rms"></td></tr>
+    <tr><td>Closest pair</td><td id="h-dmin"></td></tr>
+    <tr><td>Pairs inside safety distance</td><td id="h-close"></td></tr>
+    <tr><td>Collisions</td><td id="h-col"></td></tr>
+    <tr><td>Near misses</td><td id="h-near"></td></tr>
+    <tr><td>Ranging success ratio</td><td id="h-rr"></td></tr>
+    <tr id="r-x" style="display:none"><td id="h-xl"></td><td id="h-x"></td></tr>
+    <tr><td>Filter-copy divergence</td><td id="h-div"></td></tr>
+  </table>
+  <canvas id="spark" title="Click: jump to time"></canvas>
+  <div id="sparkcap">Formation error over the run (log scale, 1 cm – 10 m)</div>
+</div>
+
+<div id="legend" class="box"></div>
+<div id="story" class="box"></div>
+<div id="help" class="box">Drag: rotate · Shift+drag or right button: pan · Wheel: zoom to cursor · Double-click: reset · Space: play/pause · Arrows: step</div>
+
+<div id="bar">
+  <div id="row1">
+    <button id="play">▶</button>
+    <span id="clock"></span>
+    <div id="seekwrap"><input id="seek" type="range" min="0" value="0" step="1"></div>
+    <select id="speed" title="Playback speed">
+      <option value="0.25">×¼</option><option value="0.5">×½</option>
+      <option value="1" selected>×1</option><option value="2">×2</option>
+      <option value="5">×5</option><option value="10">×10</option>
+    </select>
+  </div>
+  <div id="row2">
+    <label>Colour by
+      <select id="colour"><option value="drone" selected>drone</option><option value="state">safety state</option></select>
+    </label>
+    <label><input type="checkbox" id="t-trail" checked> trails</label>
+    <label><input type="checkbox" id="t-drop" checked> drop lines</label>
+    <label><input type="checkbox" id="t-id" checked> IDs</label>
+    <label><input type="checkbox" id="t-tgt" checked> target</label>
+    <label><input type="checkbox" id="t-est"> drone 1's estimate</label>
+    <label><input type="checkbox" id="t-links"> UWB links</label>
+    <label><input type="checkbox" id="t-pairs" checked> closest pair</label>
+    <label><input type="checkbox" id="t-sep" checked> safety rings</label>
+    <label><input type="checkbox" id="t-body"> drone bodies</label>
+    <label><input type="checkbox" id="t-follow" checked> follow formation</label>
+    <button id="v-top">Top view</button>
+    <button id="v-side">Side view</button>
+    <button id="v-reset">Reset view</button>
+  </div>
+</div>
+
+<script>
+const DATA = /*DATA*/null;
+</script>
+<script>
+// ---------- data ----------
+const M = DATA.meta, F = DATA.frames, N = M.n;
+// the simulator models relative motion only: lift the formation for display
+const ALT = M.alt || 0;
+for (const f of F) { for (const key of ["pos", "est", "tgt"]) for (const p of f[key]) p[2] += ALT;
+                     if (f.ref) f.ref = [f.ref[0], f.ref[1], (f.ref[2] || 0) + ALT]; }
+const DRONE_COL = ["#3b82f6", "#22c55e", "#e879f9", "#f59e0b", "#06b6d4", "#a78bfa",
+                   "#f472b6", "#84cc16", "#fb923c", "#14b8a6", "#c084fc", "#facc15",
+                   "#60a5fa", "#4ade80", "#f87171", "#e2e8f0"];
+const STATE_COL = { ok: "#3fb950", close: "#d29922", hit: "#f85149" };
+const STATE_HE = { ok: "outside the safety distance", close: "inside the safety distance", hit: "bodies overlap (collision)" };
+const EVENT_HE = { swap: "swap", shrink: "shrink", squeeze: "squeeze", silence: "radio silent", start: "control starts" };
+
+// bounds over the whole run, so the view does not jump
+let lo = [1e9, 1e9, 0], hi = [-1e9, -1e9, 0];
+for (const f of F) for (const p of f.pos)
+  for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
+const C = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+const RAD = 0.5 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+
+// ---------- camera ----------
+const CAM0 = { yaw: -0.65, pitch: 0.5, zoom: 1, px: 0, py: 0 };
+let cam = { ...CAM0 };
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W = 0, H = 0, scale = 1;
+
+function resize() {
+  // the control bar wraps on narrow windows: keep the stage and help box above it
+  const bh = $("bar").offsetHeight;
+  $("stage").style.bottom = bh + "px"; $("help").style.bottom = (bh + 12) + "px";
+  const sh = $("story").offsetHeight; $("story").style.bottom = (bh + 12) + "px";
+  $("help").style.bottom = (bh + 12 + (W && W < 1500 && sh ? sh + 10 : 0)) + "px";
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  W = r.width; H = r.height; cv.width = W * d; cv.height = H * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  sparkResize();
+  draw();
+}
+let CC = C;                                           // current view centre
+let FR = RAD;                                         // current framing radius
+function viewCentre(f) {
+  if (!opt.follow) return C;
+  // centroid and extent of the formation; the extent is smoothed so the view
+  // breathes slowly (the formation drifts as a whole: no absolute reference)
+  // (a drone whose radio went silent is left out: it flies away from the swarm)
+  const ps = f.pos.filter((p, i) => i !== f.sil);
+  let sx = 0, sy = 0, sz = 0;
+  for (const p of ps) { sx += p[0]; sy += p[1]; sz += p[2]; }
+  const c = [sx / ps.length, sy / ps.length, sz / ps.length];
+  let ext = 0;
+  for (const p of ps) ext = Math.max(ext, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]));
+  const want = Math.max(2.5, 1.25 * ext);
+  FR = FR === RAD ? want : FR + 0.03 * (want - FR);
+  return c;
+}
+function proj(p) {
+  const x = p[0] - CC[0], y = p[1] - CC[1], z = p[2] - CC[2];
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const X = cy * x + sy * y, Y = -sy * x + cy * y;
+  return [W / 2 + cam.px + X * scale, H / 2 + cam.py - (z * cp + Y * sp) * scale,
+          Y * cp - z * sp];                           // [sx, sy, depth]
+}
+
+// ---------- state ----------
+// fi = stored frame, fr = fraction of the way to the next one (frames every
+// 0.1 s; playback interpolates positions, counters switch at the stored frame)
+let fi = 0, fr = 0, playing = false, last = 0;
+const $ = id => document.getElementById(id);
+const opt = { trail: true, drop: true, id: true, tgt: true, est: false, links: false,
+              pairs: true, sep: true, body: false, colour: "drone", follow: true };
+// scenario defaults: which layers start switched on (e.g. drone 1's estimate)
+for (const k of (M.show || [])) if (k in opt) opt[k] = true;
+const DTF = F.length > 1 ? F[1].t - F[0].t : 0.1;
+// narration: the caption in force at time t (story = [{t, text}], sorted)
+const STORY = (M.story || []).slice().sort((a, b) => a.t - b.t);
+let storyAt = -1;
+function story(t) {
+  let k = -1; for (let j = 0; j < STORY.length; j++) if (STORY[j].t <= t + 1e-6) k = j;
+  if (k === storyAt) return;
+  storyAt = k; const el = $("story"); el.replaceChildren();
+  if (k < 0) return;
+  const h = document.createElement("div"); h.className = "st-h";
+  h.textContent = "What is happening · from " + STORY[k].t.toFixed(0) + " s (" + (k + 1) + "/" + STORY.length + ")";
+  const b = document.createElement("div"); b.textContent = STORY[k].text;
+  el.append(h, b); resizeLater();
+}
+let rl = 0; function resizeLater() { if (!rl) rl = requestAnimationFrame(() => { rl = 0; resize(); }); }
+const TRAIL = Math.round(6 / DTF);                    // 6 s of trail
+
+const lerp3 = (a, b, w) => a.map((p, i) => { const q = b[i];
+  return [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w, p[2] + (q[2] - p[2]) * w]; });
+function frame() {
+  const a = F[fi];
+  if (fr <= 0 || fi >= F.length - 1) return a;
+  const b = F[fi + 1];
+  return { ...a, t: a.t + (b.t - a.t) * fr, pos: lerp3(a.pos, b.pos, fr),
+           est: lerp3(a.est, b.est, fr), tgt: lerp3(a.tgt, b.tgt, fr) };
+}
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function overlap(a, b) {                              // body cylinders touch
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) < 2 * M.body_r && Math.abs(a[2] - b[2]) < 2 * M.body_h;
+}
+function stateOf(f, i) {
+  let s = "ok";
+  for (let j = 0; j < N; j++) {
+    if (j === i) continue;
+    if (overlap(f.pos[i], f.pos[j])) return "hit";
+    if (dist(f.pos[i], f.pos[j]) < M.d_s) s = "close";
+  }
+  return s;
+}
+function colourOf(f, i) {
+  if (f.sil === i) return "#6e7681";                  // radio silent: flies on without ranges
+  return opt.colour === "state" ? STATE_COL[stateOf(f, i)] : DRONE_COL[i % DRONE_COL.length];
+}
+
+function line(a, b, col, w, dash) {
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  ctx.setLineDash([]);
+}
+function ring(c, r, z, col, w, dash) {               // horizontal circle
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash || []);
+  ctx.beginPath();
+  for (let k = 0; k <= 48; k++) {
+    const a = k / 48 * 2 * Math.PI, q = proj([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), z]);
+    k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
+  }
+  ctx.stroke(); ctx.setLineDash([]);
+}
+function tag(q, text, col) {
+  ctx.direction = "ltr"; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
+  const w = ctx.measureText(text).width + 8;
+  ctx.fillStyle = "rgba(14,17,22,.85)"; ctx.fillRect(q[0] - w / 2, q[1] - 9, w, 18);
+  ctx.fillStyle = col; ctx.fillText(text, q[0], q[1] + 4);
+}
+
+function draw() {
+  if (!W) return;
+  const f = frame();
+  CC = viewCentre(f);
+  scale = 0.42 * Math.min(W, H) / (opt.follow ? FR : RAD) * cam.zoom;
+  ctx.clearRect(0, 0, W, H);
+
+  // ground grid, 1 m (5 m lines brighter), around the view centre
+  const span = Math.max(8, Math.ceil(2.5 * (opt.follow ? FR : RAD)));
+  const g0x = Math.floor(CC[0] - span), g1x = Math.ceil(CC[0] + span);
+  const g0y = Math.floor(CC[1] - span), g1y = Math.ceil(CC[1] + span);
+  for (let x = g0x; x <= g1x; x++) line(proj([x, g0y, 0]), proj([x, g1y, 0]), x % 5 ? "#1a212b" : "#263040", 1);
+  for (let y = g0y; y <= g1y; y++) line(proj([g0x, y, 0]), proj([g1x, y, 0]), y % 5 ? "#1a212b" : "#263040", 1);
+  // the leader's GNSS path on the ground, its start and end
+  if (M.path && M.path.length > 1) {
+    ctx.strokeStyle = "rgba(250,204,21,.55)"; ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.beginPath();
+    M.path.forEach((p, k) => { const q = proj([p[0], p[1], 0]); k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+    ctx.stroke(); ctx.setLineDash([]);
+    const a = M.path[0], b = M.path[M.path.length - 1];
+    tag(proj([a[0], a[1], 0]), "path start", "#facc15");
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1) tag(proj([b[0], b[1], 0]), "path end", "#facc15");
+  }
+  // where the swarm started (no leader: shows how far the whole formation drifts)
+  if (M.origin) { const q = proj([M.origin[0], M.origin[1], 0]);
+    ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 1.5; ctx.beginPath();
+    ctx.moveTo(q[0] - 6, q[1] - 6); ctx.lineTo(q[0] + 6, q[1] + 6); ctx.moveTo(q[0] + 6, q[1] - 6); ctx.lineTo(q[0] - 6, q[1] + 6); ctx.stroke();
+    tag([q[0], q[1] + 16], "start", "#8b949e"); }
+  ctx.fillStyle = "#6e7681"; ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
+  const sx = Math.floor(CC[0]) - 0.5, sy = g0y + 1.5;
+  line(proj([sx, sy, 0]), proj([sx + 1, sy, 0]), "#8b949e", 2);
+  const sb = proj([sx + 0.5, sy - 0.6, 0]); ctx.fillText("1 m", sb[0], sb[1] + 4);
+
+  // target formation (fitted to the swarm): hollow rings with a thin line to the drone
+  if (opt.tgt) for (let i = 0; i < N; i++) {
+    const q = proj(f.tgt[i]), col = DRONE_COL[i % DRONE_COL.length];
+    line(q, proj(f.pos[i]), "rgba(139,148,158,.25)", 1, [2, 3]);
+    ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 2 * Math.PI); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+
+  // UWB ranges that reached drone 1's filter copy during this frame
+  if (opt.links) for (const [a, b] of F[fi].links)
+    line(proj(f.pos[a]), proj(f.pos[b]), "rgba(88,166,255,.35)", 1);
+
+  // drones, far to near
+  const items = [];
+  for (let i = 0; i < N; i++) items.push([i, proj(f.pos[i])]);
+  items.sort((a, b) => b[1][2] - a[1][2]);
+  const r0 = Math.max(3.5, Math.min(11, M.body_r * 0.6 * scale));
+
+  for (const [i] of items) {                          // ground shadows
+    const p = f.pos[i], s = proj([p[0], p[1], 0]);
+    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.beginPath();
+    ctx.ellipse(s[0], s[1], r0 * 0.9, r0 * 0.45, 0, 0, 2 * Math.PI); ctx.fill();
+  }
+
+  const states = []; for (let i = 0; i < N; i++) states.push(stateOf(f, i));
+  for (const [i, q] of items) {
+    const col = colourOf(f, i), p = f.pos[i];
+    if (opt.drop) line(q, proj([p[0], p[1], 0]), "rgba(139,148,158,.18)", 1);
+    if (opt.trail) {
+      const k0 = Math.max(0, fi - TRAIL);
+      let prev = proj(F[k0].pos[i]);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.lineCap = "round";
+      for (let k = k0 + 1; k <= fi + 1; k++) {
+        const t = k <= fi ? proj(F[k].pos[i]) : q;
+        ctx.globalAlpha = 0.5 * (k - k0) / (fi + 1 - k0);
+        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
+        prev = t;
+      }
+      ctx.globalAlpha = 1;
+    }
+    // safety ring of radius d_s / 2: two rings overlap <=> the pair is inside d_s
+    if (opt.sep) ring(p, M.d_s / 2, p[2], states[i] === "ok" ? "rgba(139,148,158,.22)" : "rgba(210,153,34,.7)", 1, [4, 4]);
+    if (opt.body) ring(p, M.body_r, p[2], states[i] === "hit" ? "#f85149" : "rgba(230,237,243,.6)", 1.5);
+    const gr = ctx.createRadialGradient(q[0] - r0 * 0.35, q[1] - r0 * 0.35, r0 * 0.1, q[0], q[1], r0);
+    gr.addColorStop(0, "#ffffff"); gr.addColorStop(0.25, col); gr.addColorStop(1, "rgba(0,0,0,.55)");
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q[0], q[1], r0, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = gr; ctx.globalAlpha = 0.6; ctx.fill(); ctx.globalAlpha = 1;
+    if (states[i] === "hit") { ctx.strokeStyle = "#f85149"; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (f.sil === i) { ctx.strokeStyle = "#f85149"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.arc(q[0], q[1], r0 + 5, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]); }
+    if (i === 0 && opt.est) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(q[0], q[1], r0 + 4, 0, 2 * Math.PI); ctx.stroke(); }
+    if (opt.id) { ctx.fillStyle = "#e6edf3"; ctx.font = "11px system-ui, sans-serif";
+                  ctx.textAlign = "center"; ctx.direction = "ltr"; ctx.fillText(i + 1, q[0], q[1] - r0 - 4); }
+  }
+
+  // the leader's current GNSS reference point, joined to the leader
+  if (f.ref && M.leader != null) { const r = proj(f.ref), q = proj(f.pos[M.leader]);
+    line(r, q, "rgba(250,204,21,.6)", 1, [3, 3]);
+    ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.moveTo(r[0], r[1] - 6); ctx.lineTo(r[0] + 6, r[1]);
+    ctx.lineTo(r[0], r[1] + 6); ctx.lineTo(r[0] - 6, r[1]); ctx.closePath(); ctx.fill(); }
+  if (M.leader != null) { const q = proj(f.pos[M.leader]);
+    ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q[0], q[1], r0 + 7, 0, 2 * Math.PI); ctx.stroke();
+    tag([q[0], q[1] - r0 - 22], "GNSS leader", "#facc15"); }
+
+  // drone 1's estimate of every drone: small x, joined to the true drone
+  if (opt.est) for (let i = 1; i < N; i++) {
+    const e = proj(f.est[i]), q = proj(f.pos[i]), col = DRONE_COL[i % DRONE_COL.length];
+    line(e, q, "rgba(230,237,243,.35)", 1);
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+    ctx.moveTo(e[0] - 4, e[1] - 4); ctx.lineTo(e[0] + 4, e[1] + 4);
+    ctx.moveTo(e[0] + 4, e[1] - 4); ctx.lineTo(e[0] - 4, e[1] + 4); ctx.stroke();
+  }
+
+  // closest pair (true positions)
+  let dmin = Infinity, pm = null;
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+    const d = dist(f.pos[i], f.pos[j]); if (d < dmin) { dmin = d; pm = [i, j]; } }
+  if (opt.pairs && pm) {
+    const a = proj(f.pos[pm[0]]), b = proj(f.pos[pm[1]]);
+    const col = dmin < M.d_min ? "#f85149" : dmin < M.d_s ? "#d29922" : "#e6edf3";
+    line(a, b, col, 2);
+    tag([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dmin.toFixed(2) + " m", col);
+  }
+
+  // HUD
+  const g = F[fi];
+  $("h-t").textContent = f.t.toFixed(1) + " s";
+  $("h-ev").textContent = g.ev;
+  story(f.t);
+  $("h-rms").textContent = g.rms < 1 ? (g.rms * 100).toFixed(1) + " cm" : g.rms.toFixed(2) + " m";
+  $("h-rms").className = g.rms <= 0.05 ? "ok" : g.rms > 1 ? "bad" : "warn";
+  $("h-dmin").textContent = dmin.toFixed(2) + " m";
+  $("h-dmin").className = dmin < M.d_min ? "bad" : dmin < M.d_s ? "warn" : "";
+  $("h-close").textContent = g.close.length; $("h-close").className = g.close.length ? "warn" : "ok";
+  $("h-col").textContent = g.col; $("h-col").className = g.col ? "bad" : "ok";
+  $("h-near").textContent = g.near; $("h-near").className = g.near ? "warn" : "ok";
+  $("h-rr").textContent = g.rr == null ? "—" : (g.rr * 100).toFixed(1) + "%";
+  $("h-div").textContent = g.div == null ? "—" : (g.div * 100).toFixed(1) + " cm";
+  if (M.extra_label) { $("r-x").style.display = ""; $("h-xl").textContent = M.extra_label;
+    $("h-x").textContent = g.x == null ? "—" : g.x < 10 ? g.x.toFixed(2) + " m" : g.x.toFixed(0) + " m"; }
+  $("clock").textContent = f.t.toFixed(1) + " / " + F[F.length - 1].t.toFixed(0) + " s";
+  $("seek").value = fi;
+  sparkDraw(f.t);
+}
+
+// ---------- formation-error sparkline ----------
+const sp = $("spark"), sctx = sp.getContext("2d");
+let SW = 0, SH = 0;
+function sparkResize() {
+  const r = sp.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  SW = r.width; SH = r.height; sp.width = SW * d; sp.height = SH * d; sctx.setTransform(d, 0, 0, d, 0, 0);
+}
+const T0 = F[0].t, T1 = F[F.length - 1].t;
+const sxOf = t => (t - T0) / (T1 - T0 || 1) * SW;
+const syOf = v => { const l = Math.log10(Math.max(0.01, Math.min(10, v))); return SH - 2 - (l + 2) / 3 * (SH - 4); };
+function sparkDraw(t) {
+  if (!SW) return;
+  sctx.clearRect(0, 0, SW, SH);
+  sctx.strokeStyle = "rgba(63,185,80,.5)"; sctx.setLineDash([3, 3]); sctx.lineWidth = 1;
+  sctx.beginPath(); sctx.moveTo(0, syOf(0.05)); sctx.lineTo(SW, syOf(0.05)); sctx.stroke(); sctx.setLineDash([]);
+  for (const e of M.events) { sctx.strokeStyle = "rgba(210,153,34,.6)";
+    sctx.beginPath(); sctx.moveTo(sxOf(e.t), 0); sctx.lineTo(sxOf(e.t), SH); sctx.stroke(); }
+  sctx.strokeStyle = "#58a6ff"; sctx.lineWidth = 1.5; sctx.beginPath();
+  F.forEach((g, k) => k ? sctx.lineTo(sxOf(g.t), syOf(g.rms)) : sctx.moveTo(sxOf(g.t), syOf(g.rms)));
+  sctx.stroke();
+  sctx.strokeStyle = "#e6edf3"; sctx.beginPath(); sctx.moveTo(sxOf(t), 0); sctx.lineTo(sxOf(t), SH); sctx.stroke();
+}
+sp.addEventListener("click", e => {
+  const r = sp.getBoundingClientRect(), t = T0 + (e.clientX - r.left) / r.width * (T1 - T0);
+  fi = Math.max(0, Math.min(F.length - 1, Math.round((t - T0) / DTF))); fr = 0; draw();
+});
+
+// ---------- legend ----------
+function legend() {
+  const el = $("legend"); el.replaceChildren();
+  const add = (col, text, square) => { const d = document.createElement("div"), i = document.createElement("i");
+    i.style.background = col; if (square) i.style.borderRadius = "2px";
+    d.append(i, document.createTextNode(text)); el.append(d); };
+  const note = text => { const d = document.createElement("div"); d.className = "muted"; d.textContent = text; el.append(d); };
+  if (opt.colour === "state") for (const k of ["ok", "close", "hit"]) add(STATE_COL[k], STATE_HE[k]);
+  else note("Colour = drone ID (" + N + " drones)");
+  if (opt.tgt) note("Dashed circle = the drone's place in the target formation (target fitted to the swarm by translation and rotation)");
+  if (opt.sep) note("Dashed ring of radius d_s/2 = " + (M.d_s / 2).toFixed(2) + " m: overlapping rings = pair inside the safety distance (orange)");
+  if (opt.body) note("White ring = drone body, radius " + M.body_r.toFixed(2) + " m; red = bodies overlap");
+  if (opt.est) note("× = each drone's position as estimated by drone 1 (white ring); the line = estimation error");
+  if (opt.links) note("Blue line = a UWB range that reached drone 1's filter in this frame");
+  note("Closest-pair line: white above d_s, orange below d_s = " + M.d_s.toFixed(1) + " m, red below d_min = " + M.d_min.toFixed(1) + " m");
+  if (M.leader != null) note("Gold ring = drone " + (M.leader + 1) + ", the GNSS leader; gold diamond = its current point on the path; dashed gold line on the ground = the path. The other drones have no GNSS: they follow through the formation controller, using UWB and IMU only");
+  if (M.origin) note("Grey × on the ground = where the formation started");
+  if (M.silent_drone) note("Grey drone in a dashed red ring = drone " + M.silent_drone + " after its radio goes silent (it flies on without ranges; formation error is then computed over the other drones)");
+  if (M.sim === "crazysim") note("Crazyflie physics in MuJoCo, real firmware on every drone; sensors: IMU, barometer and UWB only (no position source)");
+  else note("The simulator models relative motion only; height above ground and absolute placement are for display");
+}
+
+// ---------- playback ----------
+function tick(ts) {
+  if (playing) {
+    const x = fi + fr + Math.min(0.1, (ts - last) / 1000) * Number($("speed").value) / DTF;
+    fi = Math.floor(x); fr = x - fi;
+    if (fi >= F.length - 1) { fi = F.length - 1; fr = 0; setPlay(false); }
+    draw();
+  }
+  last = ts; requestAnimationFrame(tick);
+}
+function setPlay(on) {
+  playing = on; $("play").textContent = on ? "❚❚" : "▶";
+  if (on && fi === F.length - 1) { fi = 0; fr = 0; }
+}
+$("play").onclick = () => setPlay(!playing);
+$("seek").max = F.length - 1;
+$("seek").oninput = e => { fi = Number(e.target.value); fr = 0; draw(); };
+for (const e of M.events) {                           // event marks above the seek bar
+  const m = document.createElement("span"); m.className = "evmark";
+  m.style.left = (100 * (e.t - T0) / (T1 - T0)) + "%"; m.textContent = "▼ " + (EVENT_HE[e.kind] || e.kind);
+  $("seekwrap").append(m);
+}
+for (const [id, k] of [["t-trail", "trail"], ["t-drop", "drop"], ["t-id", "id"], ["t-tgt", "tgt"], ["t-est", "est"],
+                       ["t-links", "links"], ["t-pairs", "pairs"], ["t-sep", "sep"], ["t-body", "body"], ["t-follow", "follow"]])
+  $(id).onchange = e => { opt[k] = e.target.checked; legend(); draw(); };
+$("colour").onchange = e => { opt.colour = e.target.value; legend(); draw(); };
+$("v-reset").onclick = () => { cam = { ...CAM0 }; FR = RAD; draw(); };
+$("v-top").onclick = () => { cam = { ...CAM0, yaw: 0, pitch: Math.PI / 2 }; draw(); };
+$("v-side").onclick = () => { cam = { ...CAM0, yaw: 0, pitch: 0 }; draw(); };
+
+// ---------- mouse ----------
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2 };
+  cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); });
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { cam.px += dx; cam.py += dy; }
+  else { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-0.2, Math.min(Math.PI / 2, cam.pitch + dy * 0.008)); }
+  draw();
+});
+const end = () => { drag = null; cv.classList.remove("drag"); };
+cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("wheel", e => { e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left - W / 2, my = e.clientY - r.top - H / 2;
+  const z0 = cam.zoom, z1 = Math.max(0.1, Math.min(200, z0 * Math.exp(-e.deltaY * 0.0015))), k = z1 / z0;
+  cam.px = mx - (mx - cam.px) * k; cam.py = my - (my - cam.py) * k; cam.zoom = z1; draw(); }, { passive: false });
+cv.addEventListener("dblclick", () => { cam = { ...CAM0 }; draw(); });
+window.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); setPlay(!playing); }
+  if (e.code === "ArrowRight") { fi = Math.min(F.length - 1, fi + (e.shiftKey ? 50 : 1)); fr = 0; draw(); }
+  if (e.code === "ArrowLeft") { fi = Math.max(0, fi - (e.shiftKey ? 50 : 1)); fr = 0; draw(); }
+});
+window.addEventListener("resize", resize);
+
+const shape = M.three_d ? "3-D two-layer formation" : "2-D ring";
+const timing = M.timing === "anchored" ? "radio-anchored timing" : "firmware timing";
+$("h1").textContent = "Murmur · " + (M.sim === "crazysim" ? "drone simulator (CrazySim + Crazyflie firmware)" : "Python simulator");
+$("runname").textContent = (M.title ? M.title + " · " : "") + N + " drones, " + shape + ", spacing " + M.spacing + " m · seed " + M.seed +
+  " · " + timing + (M.cycle_ms ? " (cycle " + M.cycle_ms + " ms)" : "") + (M.frame_loss ? ", " + +(M.frame_loss * 100).toFixed(1) + "% frame loss" : "") +
+  (M.avoidance == null ? "" : " · collision avoidance " + (M.avoidance ? "on" : "off")) +
+  (M.events.length ? " · " + M.events.map(e => (EVENT_HE[e.kind] || e.kind) + " at " + e.t + " s").join(", ") : "");
+for (const [id, k] of [["t-trail", "trail"], ["t-drop", "drop"], ["t-id", "id"], ["t-tgt", "tgt"], ["t-est", "est"],
+                       ["t-links", "links"], ["t-pairs", "pairs"], ["t-sep", "sep"], ["t-body", "body"], ["t-follow", "follow"]])
+  if ($(id)) $(id).checked = !!opt[k];
+if (M.title) document.title = "Murmur — " + M.title;
+// rows with no data in this run (the CrazySim logs carry neither) are hidden
+for (const id of ["h-rr", "h-div"]) if (F.every(f => f[id === "h-rr" ? "rr" : "div"] == null)) $(id).parentElement.style.display = "none";
+legend(); resize(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

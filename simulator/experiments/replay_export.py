@@ -37,8 +37,16 @@ import numpy as np
 from simulator.experiments.campaign import make_case
 from simulator.experiments.ekf_ladder_diagnostic import build_runner
 
-TEMPLATE = Path(__file__).resolve().parent / "templates" / "replay_template.html"
-EVENT_HE = {"swap": "החלפת מקומות", "shrink": "כיווץ", "squeeze": "דחיסה"}
+TEMPLATES = {
+    "he": Path(__file__).resolve().parent / "templates" / "replay_template.html",
+    "en": Path(__file__).resolve().parent / "templates" / "replay_template_en.html",
+}
+TEMPLATE = TEMPLATES["he"]
+EVENT_LABELS = {
+    "he": {"swap": "החלפת מקומות", "shrink": "כיווץ", "squeeze": "דחיסה", "start": "התכנסות", "silence": "רחפן שותק"},
+    "en": {"swap": "swap", "shrink": "shrink", "squeeze": "squeeze", "start": "convergence", "silence": "radio silent: drone"},
+}
+EVENT_HE = EVENT_LABELS["he"]
 
 
 def parse_event(text: str) -> dict:
@@ -57,10 +65,14 @@ def parse_event(text: str) -> dict:
     return event
 
 
-def _fit_yaw(target: np.ndarray, actual: np.ndarray) -> np.ndarray:
-    """Target points rotated about z and translated onto ``actual`` (least squares)."""
-    tc, ac = target.mean(axis=0), actual.mean(axis=0)
-    a, b = target[:, :2] - tc[:2], actual[:, :2] - ac[:2]
+def _fit_yaw(target: np.ndarray, actual: np.ndarray, skip: int | None = None) -> np.ndarray:
+    """Target points rotated about z and translated onto ``actual`` (least squares),
+    fitted without drone ``skip`` (a silent drone that has left the formation)."""
+    keep = np.ones(len(target), dtype=bool)
+    if skip is not None:
+        keep[skip] = False
+    tc, ac = target[keep].mean(axis=0), actual[keep].mean(axis=0)
+    a, b = target[keep, :2] - tc[:2], actual[keep, :2] - ac[:2]
     angle = np.arctan2(np.sum(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]), np.sum(a * b))
     c, s = np.cos(angle), np.sin(angle)
     out = target - tc
@@ -70,11 +82,16 @@ def _fit_yaw(target: np.ndarray, actual: np.ndarray) -> np.ndarray:
 
 def record(args) -> dict:
     overrides = {}
+    for kv in getattr(args, "set", None) or []:
+        from simulator.experiments.vehicle_sweep import parse_value
+        key, value = kv.split("=", 1)
+        overrides[key] = parse_value(value)
     if args.no_avoidance:
         overrides["collision_avoidance"] = False
     if args.frame_loss:
         overrides["ranging_frame_loss"] = args.frame_loss
-    case = make_case(args.structure, args.seed, args.duration, spacing_m=args.spacing, **overrides)
+    case = make_case(args.structure, args.seed, args.duration, spacing_m=args.spacing,
+                     preset=getattr(args, "preset", None) or None, **overrides)
     runner, engine = build_runner(case)
     cfg = engine.cfg
     dt = float(cfg.runtime.dt)
@@ -127,18 +144,27 @@ def record(args) -> dict:
     every = max(1, int(round(args.frame_dt / dt)))
     frames, links = [], set()
     pending = list(events)
-    label = "התכנסות"
+    silence = None                     # (drone index, time): radio goes silent, drone flies on
+    if getattr(args, "silence", ""):
+        a, b = args.silence.split("@")
+        silence = (int(a) - 1, float(b))
+    labels = EVENT_LABELS[getattr(args, "lang", "he")]
+    label = labels["start"]
     started = time.perf_counter()
     for k in range(steps):
         t = k * dt
         while pending and t >= pending[0]["t"]:
             event = pending.pop(0)
             apply(event)
-            label = EVENT_HE[event["kind"]]
+            label = labels[event["kind"]]
             if event["kind"] == "swap":
                 label += f" {event['pair'][0] + 1}↔{event['pair'][1] + 1}"
             elif event["kind"] == "shrink":
                 label += f" ×{event['factor']:g}"
+        if silence is not None and engine.ranging_protocol is not None and t >= silence[1]:
+            if not engine.ranging_protocol.silenced:
+                label = labels["silence"] + f" {silence[0] + 1}"
+            engine.ranging_protocol.silenced = {silence[0]}
         points = engine.step()
         deliveries = engine.last_range_deliveries
         if deliveries:
@@ -159,6 +185,10 @@ def record(args) -> dict:
         sq = err**2
         if three_d:
             sq = np.concatenate([sq, (rel[:, 2] - state["h"][iu, ju]) ** 2])
+        silent_now = silence is not None and t_now >= silence[1]
+        if silent_now:                 # formation error of the remaining drones
+            keep = (iu != silence[0]) & (ju != silence[0])
+            sq = sq[np.concatenate([keep, keep])] if three_d else sq[keep]
         dist = np.linalg.norm(pos[ju] - pos[iu], axis=1)
         own = engine.swarm_filters[0]
         est = np.zeros((n, 3))
@@ -166,7 +196,8 @@ def record(args) -> dict:
             e = own.position_of(j)
             est[j, : e.shape[0]] = e
         est += pos[0]
-        target = _fit_yaw(base_points[state["perm"]] * state["scale"], pos)
+        target = _fit_yaw(base_points[state["perm"]] * state["scale"], pos,
+                          silence[0] if silent_now else None)
         safety = engine.safety_monitor.report
         stats = engine.ranging_protocol.stats if engine.ranging_protocol is not None else None
         r2 = lambda a: np.round(a, 3).tolist()
@@ -182,8 +213,10 @@ def record(args) -> dict:
                 col=int(safety.collisions),
                 near=int(safety.near_misses),
                 rr=round(float(stats.ranging_ratio), 3) if stats is not None else None,
-                div=round(float(engine.copy_divergence_max_m), 3),
+                # the silent drone's own copy diverges by construction: not shown
+                div=None if silent_now else round(float(engine.copy_divergence_max_m), 3),
                 ev=label,
+                sil=int(silence[0]) if silent_now else None,
             )
         )
         links = set()
@@ -196,8 +229,12 @@ def record(args) -> dict:
     return dict(
         meta=dict(
             n=n,
+            title=getattr(args, "title", "") or "",
             structure=args.structure,
             three_d=three_d,
+            sim="python",
+            story=[dict(t=float(x.split("|", 1)[0]), text=x.split("|", 1)[1]) for x in getattr(args, "story", None) or []],
+            show=list(getattr(args, "show", None) or []),
             seed=args.seed,
             duration=args.duration,
             spacing=args.spacing,
@@ -210,7 +247,10 @@ def record(args) -> dict:
             cycle_ms=round(protocol.timing.cycle_s * 1000, 1) if protocol is not None else None,
             frame_loss=case.ranging_frame_loss,
             alt=args.display_altitude,
-            events=[dict(t=e["t"], kind=e["kind"]) for e in events],
+            events=[dict(t=e["t"], kind=e["kind"]) for e in events]
+            + ([dict(t=silence[1], kind="silence")] if silence is not None else []),
+            preset=getattr(args, "preset", None) or "",
+            silent_drone=(silence[0] + 1) if silence is not None else None,
             collisions=int(safety.collisions),
             near_misses=int(safety.near_misses),
             min_sep=round(float(safety.min_separation_m), 3),
@@ -231,10 +271,26 @@ def main() -> None:
     parser.add_argument("--frame-dt", type=float, default=0.1)
     parser.add_argument("--display-altitude", type=float, default=6.0)
     parser.add_argument("--out", type=Path, default=Path("replay.html"))
+    parser.add_argument("--preset", default="", help="campaign preset, e.g. paper")
+    parser.add_argument("--silence", default="",
+                        help="drone@time (drone numbered from 1): its radio goes silent, it flies on")
+    parser.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE",
+                        help="case overrides, e.g. member_timeout_s=1.0")
+    parser.add_argument("--story", action="append", default=[], metavar="T|TEXT",
+                        help="narration shown from time T (repeatable)")
+    parser.add_argument("--show", nargs="*", default=[],
+                        help="layers switched on at load, e.g. est links body")
+    parser.add_argument("--lang", choices=sorted(TEMPLATES), default="he",
+                        help="page language (he: original page, en: English page)")
+    parser.add_argument("--title", default="", help="title shown above the run description")
+    parser.add_argument("--json", type=Path, default=None,
+                        help="also write the recorded data as JSON (input of render_replay_video.py)")
     args = parser.parse_args()
 
     data = record(args)
-    page = TEMPLATE.read_text(encoding="utf-8").replace(
+    if args.json is not None:
+        args.json.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    page = TEMPLATES[args.lang].read_text(encoding="utf-8").replace(
         "/*DATA*/null", json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     )
     args.out.write_text(page, encoding="utf-8")

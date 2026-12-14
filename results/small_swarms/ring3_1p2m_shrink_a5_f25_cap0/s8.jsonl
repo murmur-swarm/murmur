@@ -1,0 +1,1 @@
+{"failure": "LinAlgError: SVD did not converge", "tag": "ring3_1p2m_shrink_a5_f25_cap0", "structure": "ring:3", "scenario": "shrink", "seed": 8, "duration_s": 140.0, "spacing_m": 1.2, "preset": "paper", "overrides": {"dither_amplitude_m": 0.05, "dither_base_hz": 0.25}, "wall_s": 37.1}
