@@ -1,0 +1,21 @@
+B1: Python without the tilt (attitude) error vs the paper preset (E1v3), 10 seeds
+cell                      | tilt0: conv  med [IQR] cm  div | E1v3 paper: conv  med [IQR] cm  div
+ring10_hold               | 10/10      2.7 [2.6-2.7]  0 |  9/10      4.6 [4.3-4.9]  0
+ring10_shrink             | 10/10      1.9 [1.8-1.9]  0 | 10/10      4.2 [4.0-4.3]  0
+ring12_hold               | 10/10      3.1 [3.0-3.2]  0 |  5/10      5.0 [4.8-5.2]  0
+ring12_shrink             | 10/10      2.1 [2.0-2.1]  0 | 10/10      4.6 [4.4-4.7]  0
+ring6_hold                | 10/10      1.9 [1.8-2.0]  0 | 10/10      3.8 [3.5-4.1]  0
+ring6_shrink              | 10/10      1.5 [1.4-1.6]  0 |  9/10      3.5 [3.3-3.8]  1
+ring8_hold                | 10/10      2.2 [2.1-2.5]  0 |  9/10      4.2 [4.0-4.4]  0
+ring8_shrink              | 10/10      1.6 [1.6-1.6]  0 | 10/10      3.8 [3.6-4.0]  0
+s12_ring10_hold           | 10/10      1.7 [1.7-1.8]  0 | 10/10      4.0 [3.9-4.4]  0
+s12_ring10_shrink         | 10/10      1.6 [1.5-1.6]  0 | 10/10      3.6 [3.4-3.8]  0
+s12_ring6_hold            | 10/10      1.5 [1.4-1.7]  0 | 10/10      3.6 [3.5-3.8]  0
+s12_ring6_shrink          | 10/10      1.4 [1.3-1.7]  0 |  9/10      3.2 [3.0-3.3]  1
+s12_ring8_hold            | 10/10      1.5 [1.5-1.8]  0 | 10/10      4.0 [3.8-4.1]  0
+s12_ring8_shrink          | 10/10      1.4 [1.4-1.5]  0 | 10/10      3.3 [3.1-3.5]  0
+Controls (paper preset rerun with the same runner; must equal the published E1v3 rows):
+  control ring12_shrink seed 1: rerun 0.043287 m, E1v3 0.043287 m -> same (<1 um)
+  control ring6_hold seed 2: rerun 0.034800 m, E1v3 0.034800 m -> same (<1 um)
+  control ring6_hold seed 1: rerun 0.040423 m, E1v3 0.040423 m -> same (<1 um)
+  control s12_ring8_hold seed 1: rerun 0.040018 m, E1v3 0.040018 m -> same (<1 um)

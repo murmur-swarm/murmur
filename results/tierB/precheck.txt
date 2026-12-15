@@ -1,0 +1,6 @@
+date: Mon Dec 14 22:09:44 IST 2026
+python: ~/venvs/crazysim/bin/python3 Python 3.10.12
+jobs: 17
+murmur: ~/swarm/murmur @ 805c3c4 3 local changes
+srv-baseline: ~/swarm/srv-baseline-4z @ 
+precheck OK

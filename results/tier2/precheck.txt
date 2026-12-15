@@ -1,0 +1,24 @@
+== phase 1: controls (double build vs published rows, seed 1)
+  a_ring_hold            s1:   1.890 vs   1.890 cm  OK
+  b_ring_shrink          s1:   2.090 vs   2.090 cm  OK
+  c_ring_swap            s1:   2.370 vs   2.370 cm  OK
+  d_ring_hold_loss5      s1:   2.500 vs   2.500 cm  OK
+  e_layers_hold          s1:   4.470 vs   4.470 cm  OK
+  f_layers_shrink        s1:   4.740 vs   4.680 cm  DIFFERENT
+  g_layers_hold_loss5    s1:   4.920 vs   4.920 cm  OK
+  h_ring_hold120         s1:   1.690 vs   1.690 cm  OK
+  i_layers_hold120       s1:   3.880 vs   3.880 cm  OK
+  j_ring12_hold          s1:   2.270 vs   2.270 cm  OK
+  k_ring12_shrink06      s1:   2.340 vs   2.330 cm  DIFFERENT
+  l_layers12_hold        s1:     nan vs   4.600 cm  DIFFERENT
+  m_ring12_swap          s1:   2.560 vs   2.570 cm  DIFFERENT
+  st3_s12_ring10_hold    s1:   2.020 vs   2.020 cm  OK
+  st3_s12_ring10_shrink  s1:   2.140 vs   2.140 cm  OK
+  st3_s12_ring10_swap    s1:   2.110 vs   2.110 cm  OK
+  st3_s12_ring6_hold     s1:     nan vs   2.270 cm  DIFFERENT
+  st3_s12_ring6_shrink   s1:     nan vs   2.350 cm  DIFFERENT
+  st3_s12_ring6_swap     s1:   2.240 vs   2.240 cm  OK
+  st3_s12_ring8_hold     s1:   2.130 vs   2.130 cm  OK
+  st3_s12_ring8_shrink   s1:   2.550 vs   2.550 cm  OK
+  st3_s12_ring8_swap     s1:   2.280 vs   2.280 cm  OK
+  -> 6 control(s) differ  (float is then compared with these double runs where they exist)
